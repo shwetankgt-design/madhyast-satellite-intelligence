@@ -1,0 +1,53 @@
+# Local stack: docker compose up --build
+# Then: docker compose run --rm api seed --survey /data/farmers.json
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: madhyast
+      POSTGRES_PASSWORD: madhyast
+      POSTGRES_DB: madhyast
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U madhyast"]
+      interval: 5s
+      retries: 20
+
+  migrate:
+    build: .
+    env_file: .env
+    environment: &dbenv
+      MSAT_DATABASE_URL: postgresql+psycopg://madhyast:madhyast@db:5432/madhyast
+    entrypoint: ["alembic", "upgrade", "head"]
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    build: .
+    env_file: .env
+    environment: *dbenv
+    ports: ["8080:8080"]
+    volumes: ["../satellite-v2:/data:ro"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  worker:
+    build: .
+    env_file: .env
+    environment: *dbenv
+    command: ["worker"]
+    deploy: {replicas: 2}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  scheduler:
+    build: .
+    env_file: .env
+    environment: *dbenv
+    entrypoint: ["sh", "-c", "while true; do madhyast-sat scheduler-tick; sleep 60; done"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+volumes:
+  pgdata:

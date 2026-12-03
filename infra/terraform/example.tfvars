@@ -1,0 +1,9 @@
+project_id    = "madhyast-prod"
+region        = "asia-south1"
+env           = "production"
+image         = "asia-south1-docker.pkg.dev/madhyast-prod/madhyast-sat/app:GIT_SHA"
+oidc_issuer   = "https://securetoken.google.com/madhyast-prod"
+oidc_audience = "madhyast-prod"
+oidc_jwks_url = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
+cors_origins  = ["https://madhyast.example.in"]
+alert_email   = "ops@example.in"

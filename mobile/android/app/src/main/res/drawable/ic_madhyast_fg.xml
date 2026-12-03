@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Madhyast Field launcher foreground: an areca leaf over a field boundary walk -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="3" android:strokeLineJoin="round"
+        android:fillColor="#00000000" android:pathData="M30,70 L38,40 L62,34 L78,52 L72,76 L46,80 Z"/>
+    <path android:fillColor="#C3ABEA" android:pathData="M54,30 C66,36 70,52 62,66 C58,56 54,46 54,30 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M54,30 C46,40 44,54 54,68 C56,56 56,44 54,30 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M28,68 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0"/>
+</vector>

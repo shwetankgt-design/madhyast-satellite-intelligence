@@ -1,0 +1,37 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: madhyast
+          POSTGRES_PASSWORD: madhyast
+          POSTGRES_DB: madhyast_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U madhyast" --health-interval 5s --health-retries 20
+    env:
+      MSAT_TEST_DATABASE_URL: postgresql+psycopg://madhyast:madhyast@localhost:5432/madhyast_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests migrations
+      - run: pytest -q
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t madhyast-satellite:${{ github.sha }} .

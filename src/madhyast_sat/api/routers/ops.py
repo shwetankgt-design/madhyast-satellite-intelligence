@@ -1,0 +1,222 @@
+"""Operations: scenes, pipeline triggers, jobs, schedules, index definitions, users, audit."""
+
+from datetime import date
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ... import audit
+from ...errors import Conflict, Invalid, NotFound
+from ...ingest.collections import PROFILES, data_bands, get_profile
+from ...jobs.queue import enqueue
+from ...models import AppUser, AuditLog, IndexDefinition, Job, Scene, Schedule
+from ...processing import expressions
+from ...rules.runner import LIVE_RUN_MAX_AGE_DAYS, too_old_for_live_run
+from ...security import Principal, get_session, permissions_for, require
+from .. import schemas
+
+router = APIRouter(tags=["operations"])
+
+
+# ---------------------------------------------------------------- scenes & pipeline
+
+@router.get("/scenes")
+def scenes(status: str | None = None, collection: str | None = None, limit: int = Query(50, le=500),
+           offset: int = 0, session: Session = Depends(get_session), _: Principal = Depends(require("scenes:read"))):
+    q = select(Scene)
+    if status:
+        q = q.where(Scene.status == status)
+    if collection:
+        q = q.where(Scene.collection == collection)
+    total = session.scalar(select(func.count()).select_from(q.subquery()))
+    rows = session.scalars(q.order_by(Scene.acquired_at.desc()).limit(limit).offset(offset))
+    return {"total": total, "items": [
+        {"id": s.id, "provider": s.provider, "collection": s.collection, "item_id": s.item_id,
+         "acquired_at": s.acquired_at, "platform": s.platform, "tile_id": s.tile_id, "cloud_pct": s.cloud_pct,
+         "status": s.status, "status_reason": s.status_reason, "farms_processed": s.farms_processed,
+         "processed_at": s.processed_at} for s in rows]}
+
+
+def _job(session: Session, kind: str, payload: dict, dedupe: str | None, p: Principal) -> dict:
+    jid = enqueue(session, kind, payload, dedupe_key=dedupe, priority=10)
+    audit.record(session, "job.enqueue", "job", jid or "-", actor_id=p.user_id, actor_label=p.label,
+                 after={"kind": kind, "payload": payload})
+    if jid is None:
+        raise Conflict(f"an identical {kind} job is already queued or running")
+    return {"job_id": jid, "kind": kind}
+
+
+@router.post("/pipeline/ingest", status_code=202)
+def ingest(body: schemas.IngestBody, session: Session = Depends(get_session),
+           p: Principal = Depends(require("pipeline:run"))):
+    payload = {"collection": body.collection, "region": body.region, "start": body.start and body.start.isoformat(),
+               "end": body.end and body.end.isoformat()}
+    return _job(session, "ingest_scenes", payload,
+                f"ingest:{body.collection}:{body.region}:{body.start}:{body.end}", p)
+
+
+@router.post("/pipeline/scenes/{scene_id}/process", status_code=202)
+def reprocess(scene_id: int, session: Session = Depends(get_session), p: Principal = Depends(require("pipeline:run"))):
+    if not session.get(Scene, scene_id):
+        raise NotFound(f"scene {scene_id} not found")
+    return _job(session, "process_scene", {"scene_id": scene_id}, f"process_scene:{scene_id}", p)
+
+
+@router.post("/pipeline/evaluate", status_code=202)
+def evaluate(body: schemas.EvaluateBody, session: Session = Depends(get_session),
+             p: Principal = Depends(require("pipeline:run"))):
+    if body.as_of and too_old_for_live_run(body.as_of):
+        raise Invalid(f"live rule runs are limited to the last {LIVE_RUN_MAX_AGE_DAYS} days; "
+                      "use the rule set simulation for history")
+    as_of = (body.as_of or date.today()).isoformat()
+    return _job(session, "evaluate_rules", {"as_of": as_of, "farm_ids": body.farm_ids, "programme": body.programme,
+                                            "trigger": "manual"},
+                None if body.farm_ids else f"evaluate_rules:{body.programme or '*'}:{as_of}", p)
+
+
+@router.post("/pipeline/{kind}", status_code=202)
+def other(kind: str, session: Session = Depends(get_session), p: Principal = Depends(require("pipeline:run"))):
+    kinds = {"weather": "fetch_weather", "baselines": "compute_baselines", "expire": "expire_alerts",
+             "notifications": "dispatch_notifications"}
+    if kind not in kinds:
+        raise NotFound(f"unknown pipeline step {kind}; allowed {sorted(kinds)}")
+    return _job(session, kinds[kind], {}, f"manual:{kinds[kind]}", p)
+
+
+@router.get("/jobs")
+def jobs(status: str | None = None, kind: str | None = None, limit: int = Query(50, le=500),
+         session: Session = Depends(get_session), _: Principal = Depends(require("pipeline:run"))):
+    q = select(Job).order_by(Job.id.desc()).limit(limit)
+    if status:
+        q = q.where(Job.status == status)
+    if kind:
+        q = q.where(Job.kind == kind)
+    return [{"id": j.id, "kind": j.kind, "status": j.status, "attempts": j.attempts, "payload": j.payload,
+             "created_at": j.created_at, "finished_at": j.finished_at, "result": j.result,
+             "last_error": (j.last_error or "")[:500] or None} for j in session.scalars(q)]
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry(job_id: int, session: Session = Depends(get_session), p: Principal = Depends(require("pipeline:run"))):
+    j = session.get(Job, job_id, with_for_update=True)
+    if not j:
+        raise NotFound(f"job {job_id} not found")
+    if j.status not in ("dead", "failed"):
+        raise Conflict(f"job is {j.status}")
+    j.status, j.attempts, j.run_after = "queued", 0, func.now()
+    audit.record(session, "job.retry", "job", j.id, actor_id=p.user_id, actor_label=p.label)
+    return {"job_id": j.id, "status": "queued"}
+
+
+# ---------------------------------------------------------------- schedules
+
+@router.get("/schedules")
+def schedules(session: Session = Depends(get_session), _: Principal = Depends(require("pipeline:run"))):
+    return [{"name": s.name, "cron": s.cron, "job_kind": s.job_kind, "payload": s.payload, "enabled": s.enabled,
+             "next_run_at": s.next_run_at, "last_run_at": s.last_run_at}
+            for s in session.scalars(select(Schedule).order_by(Schedule.name))]
+
+
+@router.patch("/schedules/{name}")
+def patch_schedule(name: str, body: schemas.ScheduleBody, session: Session = Depends(get_session),
+                   p: Principal = Depends(require("admin:schedules"))):
+    s = session.get(Schedule, name)
+    if not s:
+        raise NotFound(f"schedule {name} not found")
+    before = {"cron": s.cron, "enabled": s.enabled, "payload": s.payload}
+    if body.cron is not None:
+        s.cron, s.next_run_at = body.cron, None
+    if body.enabled is not None:
+        s.enabled = body.enabled
+    if body.payload is not None:
+        s.payload = body.payload
+    audit.record(session, "schedule.update", "schedule", name, actor_id=p.user_id, actor_label=p.label, before=before,
+                 after={"cron": s.cron, "enabled": s.enabled, "payload": s.payload})
+    return {"name": s.name, "cron": s.cron, "enabled": s.enabled, "payload": s.payload}
+
+
+# ---------------------------------------------------------------- index definitions
+
+@router.get("/indices")
+def indices(session: Session = Depends(get_session), _: Principal = Depends(require("rules:read"))):
+    return [{"code": i.code, "name": i.name, "collection": i.collection, "expression": i.expression,
+             "description": i.description, "valid_min": i.valid_min, "valid_max": i.valid_max, "enabled": i.enabled}
+            for i in session.scalars(select(IndexDefinition).order_by(IndexDefinition.code))]
+
+
+@router.post("/indices/validate")
+def check_expression(body: schemas.ExpressionCheck, _: Principal = Depends(require("rules:read"))):
+    if body.collection not in PROFILES:
+        raise Invalid(f"unknown collection; known {sorted(PROFILES)}")
+    errors = expressions.validate(body.expression, data_bands(get_profile(body.collection)))
+    return {"valid": not errors, "errors": errors}
+
+
+@router.put("/indices/{code}")
+def put_index(code: str, body: schemas.IndexBody, session: Session = Depends(get_session),
+              p: Principal = Depends(require("indices:write"))):
+    if body.collection not in PROFILES:
+        raise Invalid(f"unknown collection; known {sorted(PROFILES)}")
+    errors = expressions.validate(body.expression, data_bands(get_profile(body.collection)))
+    if errors:
+        raise Invalid("expression is invalid", details=errors)
+    i = session.get(IndexDefinition, code)
+    before = None
+    if i is None:
+        i = IndexDefinition(code=code)
+        session.add(i)
+    else:
+        before = {"expression": i.expression, "enabled": i.enabled, "valid_min": i.valid_min,
+                  "valid_max": i.valid_max}
+    for k, v in body.model_dump().items():
+        setattr(i, k, v)
+    i.updated_by = p.user_id
+    audit.record(session, "index.upsert", "index_definition", code, actor_id=p.user_id, actor_label=p.label,
+                 before=before, after=body.model_dump())
+    return {"code": code, **body.model_dump(), "note": "applies to scenes processed from now on; reprocess to backfill"}
+
+
+# ---------------------------------------------------------------- users & audit
+
+@router.get("/me")
+def me(session: Session = Depends(get_session), p: Principal = Depends(require("farms:read"))):
+    u = session.get(AppUser, p.user_id)
+    return {"id": u.id, "subject": u.subject, "name": u.name, "email": u.email, "roles": u.roles,
+            "territory": u.territory, "permissions": permissions_for(u.roles)}
+
+
+@router.get("/users")
+def users(session: Session = Depends(get_session), _: Principal = Depends(require("admin:users"))):
+    return [{"id": u.id, "subject": u.subject, "name": u.name, "email": u.email, "roles": u.roles,
+             "territory": u.territory, "active": u.active, "last_seen_at": u.last_seen_at}
+            for u in session.scalars(select(AppUser).order_by(AppUser.id))]
+
+
+@router.patch("/users/{user_id}")
+def patch_user(user_id: int, body: schemas.UserPatch, session: Session = Depends(get_session),
+               p: Principal = Depends(require("admin:users"))):
+    u = session.get(AppUser, user_id)
+    if not u:
+        raise NotFound(f"user {user_id} not found")
+    if u.id == p.user_id and body.roles is not None and "admin" not in body.roles:
+        raise Conflict("you cannot remove your own admin role")
+    before = {"roles": u.roles, "territory": u.territory, "active": u.active}
+    for k, v in body.model_dump(exclude_none=True).items():
+        setattr(u, k, v)
+    audit.record(session, "user.update", "app_user", u.id, actor_id=p.user_id, actor_label=p.label, before=before,
+                 after={"roles": u.roles, "territory": u.territory, "active": u.active})
+    return {"id": u.id, "roles": u.roles, "territory": u.territory, "active": u.active}
+
+
+@router.get("/audit")
+def audit_log(entity: str | None = None, entity_id: str | None = None, limit: int = Query(100, le=1000),
+              session: Session = Depends(get_session), _: Principal = Depends(require("admin:audit"))):
+    q = select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)
+    if entity:
+        q = q.where(AuditLog.entity == entity)
+    if entity_id:
+        q = q.where(AuditLog.entity_id == entity_id)
+    return [{"id": a.id, "at": a.at, "actor": a.actor_label, "action": a.action, "entity": a.entity,
+             "entity_id": a.entity_id, "before": a.before, "after": a.after, "request_id": a.request_id}
+            for a in session.scalars(q)]

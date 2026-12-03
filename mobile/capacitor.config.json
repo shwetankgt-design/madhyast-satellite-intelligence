@@ -1,0 +1,12 @@
+{
+  "appId": "in.madhyast.field",
+  "appName": "Madhyast Field",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  }
+}

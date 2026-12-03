@@ -1,0 +1,581 @@
+[
+ {
+  "id": "FR-SAT-01",
+  "priority": "M",
+  "title": "Scheduled ingestion over AOI masks, with archive",
+  "intent": "Every mapped block gets every Sentinel-2 pass automatically; history kept for multi-year baselines.",
+  "behaviour": [
+   "Catalogue polled every 6 h for L2A scenes intersecting the AOI; L1C fallback.",
+   "AOI masks: programme → district (Shivamogga) → taluk → village → farm. Masks come from the survey GPS points and walked boundaries.",
+   "Raw scenes in cold storage (COG + STAC); processed values in warm tier.",
+   "Idempotent per scene ID."
+  ],
+  "acceptance": [
+   "All AOI scenes catalogued within 6 h.",
+   "Re-processing keeps old versions for audit."
+  ],
+  "v2_screen": "Imagery pipeline",
+  "status": "implemented",
+  "route": "pipeline",
+  "implementation": "Scheduler searches every enabled region every 6 h (STAC), idempotent per scene ID. Raw scenes are read from the public Sentinel archives instead of copied.",
+  "api": "/v1/pipeline/overview, /v1/scenes"
+ },
+ {
+  "id": "FR-SAT-02",
+  "priority": "M",
+  "title": "Pre-processing and plot masks",
+  "intent": "Analysis-ready reflectance cut to each farm.",
+  "behaviour": [
+   "Atmospheric correction, cloud and shadow masking (probability > 0.4, 2-px buffer), UTM 43N, 10 m.",
+   "Farm masks from walked boundary (5 m inward buffer) or, for GPS-only farms, an estimated footprint from declared acres.",
+   "Intercrop (pepper, coffee, banana) from the survey attached to each mask for like-with-like baselines."
+  ],
+  "acceptance": [
+   "Co-registration error < 1 pixel.",
+   "Each step logged with timing."
+  ],
+  "v2_screen": "Imagery pipeline",
+  "status": "implemented",
+  "route": "pipeline",
+  "implementation": "ESA L2A surface reflectance; SCL cloud/shadow mask with 2-pixel buffer; each scene's own UTM zone at 10 m; farm masks 5 m inward; GPS-only farms use a footprint from declared area.",
+  "api": "processing/pipeline.py"
+ },
+ {
+  "id": "FR-SAT-03",
+  "priority": "M",
+  "title": "Quality flags per scene and plot",
+  "intent": "Cloudy pixels never quietly drive advice.",
+  "behaviour": [
+   "Scene: usable ≤ 40% cloud, partial 40–70%, cloudy > 70%.",
+   "Plot: usable ≥ 70% clear pixels, partial 30–70% (weighted), cloudy < 30% (skipped)."
+  ],
+  "acceptance": [
+   "Every value shows its flag and source image."
+  ],
+  "v2_screen": "Imagery pipeline · Farmers & plots",
+  "status": "implemented",
+  "route": "pipeline",
+  "implementation": "Scene flag usable ≤40% cloud, partial 40–70%, cloudy >70%; plot flag usable ≥70% clear, partial 30–70%, cloudy <30%. Rules ignore points below their valid-fraction limit.",
+  "api": "/v1/pipeline/overview"
+ },
+ {
+  "id": "FR-SAT-04",
+  "priority": "S",
+  "title": "Radar fusion for monsoon gaps",
+  "intent": "Keep watching through the Koleroga season.",
+  "behaviour": [
+   "Sentinel-1 VV/VH every 6 days; regression to NDVI/NDRE/NDMI calibrated on clear dates.",
+   "Radar values drawn dashed with uncertainty and never trigger farmer instructions alone."
+  ],
+  "acceptance": [
+   "At least one observation per farm every 6 days in Jun–Sep."
+  ],
+  "v2_screen": "Imagery pipeline · Farmers & plots",
+  "status": "implemented",
+  "route": "plot",
+  "implementation": "Sentinel-1 RTC ingested; pooled regression NDVI/NDMI ~ VH + RVI on dates within 3 days of a clear image; shown as estimates, never used alone for advice.",
+  "api": "/v1/farms/{id}/trend"
+ },
+ {
+  "id": "FR-SAT-05",
+  "priority": "M",
+  "title": "Configurable indices and statistics",
+  "intent": "The right signals per farm and per 10 m cell.",
+  "behaviour": [
+   "NDVI, NDRE, GNDVI, NDMI, NDWI and ground cover; set in the crop profile.",
+   "Farm and zone mean, min, max, SD."
+  ],
+  "acceptance": [
+   "Adding an index needs no release."
+  ],
+  "v2_screen": "Farmers & plots",
+  "status": "implemented",
+  "route": "config",
+  "implementation": "Index formulas are configuration (safe band maths); farm and 10 m cell mean/min/max/SD stored per image.",
+  "api": "/v1/indices"
+ },
+ {
+  "id": "FR-SAT-06",
+  "priority": "M",
+  "title": "Farmer-facing labels",
+  "intent": "Plain labels with a status, Kannada first.",
+  "behaviour": [
+   "Plant Health, Crop Vigour, Leaf Water, Ground Cover, Moisture Stress.",
+   "Healthy / Monitor / Act with colour, icon and word."
+  ],
+  "acceptance": [
+   "Every label shows status and image date."
+  ],
+  "v2_screen": "Farmers & plots · Field app",
+  "status": "implemented",
+  "route": "field-preview",
+  "implementation": "Five farmer labels with Healthy / Monitor / Act; Kannada first (draft for agronomy review).",
+  "api": "/v1/farms/{id}/farmer-view"
+ },
+ {
+  "id": "FR-SAT-07",
+  "priority": "M",
+  "title": "Time series, baselines and patterns",
+  "intent": "Compare each farm with itself and with similar farms.",
+  "behaviour": [
+   "Own baseline: same stage, last 3 seasons.",
+   "Similar farms: same taluk and intercrop class from the survey (pepper / mixed / areca only).",
+   "Patterns: sudden drop, persistent low zone, stagnation."
+  ],
+  "acceptance": [
+   "Each pattern links to the images that triggered it."
+  ],
+  "v2_screen": "Farmers & plots",
+  "status": "implemented",
+  "route": "plot",
+  "implementation": "Own baseline per 16-day season period (fills after one season); similar-farm cohort per rule set; patterns: sudden drop, persistent low zone, stalled growth.",
+  "api": "/v1/farms/{id}/plot"
+ },
+ {
+  "id": "FR-SAT-08",
+  "priority": "M",
+  "title": "Intra-plot zoning",
+  "intent": "Show where in the plot the problem is.",
+  "behaviour": [
+   "10 m grid on the real walked boundary.",
+   "Zone status: healthy, nutrient stress, water stress, late development, early senescence.",
+   "GPS-only farms show an estimated footprint and a prompt to request a boundary walk."
+  ],
+  "acceptance": [
+   "Zone areas sum to plot area."
+  ],
+  "v2_screen": "Farmers & plots",
+  "status": "implemented",
+  "route": "plot",
+  "implementation": "Real 10 m grid on the walked boundary; zone status per cell; management zones; GPS-only farms marked as estimated footprint.",
+  "api": "/v1/farms/{id}/plot"
+ },
+ {
+  "id": "FR-SAT-09",
+  "priority": "S",
+  "title": "Crop classification",
+  "intent": "Verify declared crop; catch crop change.",
+  "behaviour": [
+   "S1+S2 full-year classifier; mismatches to data steward."
+  ],
+  "acceptance": [
+   "≥ 90% accuracy on field sample."
+  ],
+  "v2_screen": "Risk & exceptions",
+  "status": "partial",
+  "route": "exceptions",
+  "implementation": "Canopy-consistency check against the declared crop flags mismatches to the data steward. Full-year S1+S2 classifier is phase 2.",
+  "api": "/v1/exceptions"
+ },
+ {
+  "id": "FR-SAT-10",
+  "priority": "S",
+  "title": "Harvest readiness",
+  "intent": "Which farms will be ready, and when.",
+  "behaviour": [
+   "Score 0–100; at 80 a CFC slot is booked.",
+   "Calibrated with maturity samples; survey yields add context."
+  ],
+  "acceptance": [
+   "Predicted window holds for ≥ 70% of sampled farms."
+  ],
+  "v2_screen": "Farmers & plots",
+  "status": "partial",
+  "route": "plot",
+  "implementation": "R-HRV-06 proxy signal and CFC booking advice. The chali maturity model needs field maturity samples (phase 2).",
+  "api": "/v1/farms/{id}/plot"
+ },
+ {
+  "id": "FR-SAT-11",
+  "priority": "M",
+  "title": "Decision logic to prioritised actions",
+  "intent": "One clear action inside the approved PoP.",
+  "behaviour": [
+   "Rules combine indices, PoP window, weather and survey context (pest history, irrigation, soil test).",
+   "High priority or confidence < 0.6 needs agronomist approval on the workflow board."
+  ],
+  "acceptance": [
+   "Every action explains its inputs."
+  ],
+  "v2_screen": "Workflow board",
+  "status": "implemented",
+  "route": "rules",
+  "implementation": "Configurable rule engine combining indices, crop stage, weather and survey context; high priority, low confidence and stale items need agronomist approval (FR-AI-01).",
+  "api": "/v1/rule-sets, /v1/board"
+ },
+ {
+  "id": "FR-SAT-12",
+  "priority": "M",
+  "title": "Field task cards",
+  "intent": "Where, how much, what, by when.",
+  "behaviour": [
+   "LRP card with zone map, evidence, geo-fence; farmer card in Kannada; WhatsApp report."
+  ],
+  "acceptance": [
+   "Works offline on Android 9 with 2 GB RAM."
+  ],
+  "v2_screen": "Field & farmer app",
+  "status": "implemented",
+  "route": "field-preview",
+  "implementation": "LRP task card with zone map, evidence, due date and 100 m geo-fence; farmer card in Kannada; WhatsApp through the notification outbox (needs a Meta account). Web field app works offline for drafts; native Android build is a separate step.",
+  "api": "/v1/alerts/{id}/task-card"
+ },
+ {
+  "id": "FR-SAT-13",
+  "priority": "M",
+  "title": "Feed the PoP calendar and score",
+  "intent": "Verified satellite actions count.",
+  "behaviour": [
+   "Approval updates the M3 calendar; verification awards compliance credit (shown on close)."
+  ],
+  "acceptance": [
+   "Calendar tasks tagged as satellite-origin."
+  ],
+  "v2_screen": "Workflow board",
+  "status": "partial",
+  "route": "workflow",
+  "implementation": "Verified crop actions record PoP compliance credit. Writing to the PoP calendar waits for that system's API.",
+  "api": "/v1/board"
+ },
+ {
+  "id": "FR-SAT-14",
+  "priority": "M",
+  "title": "Stale and cloudy labelling",
+  "intent": "Know when to trust the image.",
+  "behaviour": [
+   "Stale after 12 days (configurable 10–15).",
+   "Stale items are approved only as scout-first tasks."
+  ],
+  "acceptance": [
+   "Data age shown on every item."
+  ],
+  "v2_screen": "Workflow board · Field app",
+  "status": "implemented",
+  "route": "workflow",
+  "implementation": "Stale after 12 days (configurable 10–15 per rule set); stale items become 'Scout first' and need approval; data age on every item.",
+  "api": "/v1/board"
+ },
+ {
+  "id": "FR-SAT-15",
+  "priority": "M",
+  "title": "Expert exception dashboard",
+  "intent": "Ranked risk with evidence.",
+  "behaviour": [
+   "Risk score from anomaly, persistence, area and supply (survey yields).",
+   "Village clusters; send to workflow in one click."
+  ],
+  "acceptance": [
+   "Every row opens the farmer."
+  ],
+  "v2_screen": "Risk & exceptions",
+  "status": "implemented",
+  "route": "exceptions",
+  "implementation": "Risk score from anomaly, persistence, area hit and supply (survey yields), weighted by survey context; village clusters; one-click send to workflow.",
+  "api": "/v1/exceptions"
+ },
+ {
+  "id": "FR-SAT-16",
+  "priority": "M",
+  "title": "Season trend charts",
+  "intent": "The season at a glance.",
+  "behaviour": [
+   "One point per image; clear, partial and radar marked; own and similar-farm bands; rainfall below."
+  ],
+  "acceptance": [
+   "Works on phone width and dark mode."
+  ],
+  "v2_screen": "Farmers & plots",
+  "status": "implemented",
+  "route": "plot",
+  "implementation": "One point per image (clear / partial marked), similar-farm band, own normal when available, radar estimates, weekly rainfall.",
+  "api": "/v1/farms/{id}/trend"
+ },
+ {
+  "id": "FR-SAT-17",
+  "priority": "M",
+  "title": "Calibration and re-validation",
+  "intent": "Rules stay right every season.",
+  "behaviour": [
+   "Precision and recall from LRP checks; two-person approval; live by 1 June."
+  ],
+  "acceptance": [
+   "Back-test report attached to every rule set."
+  ],
+  "v2_screen": "Rule calibration",
+  "status": "implemented",
+  "route": "calibration",
+  "implementation": "Precision and recall from LRP field checks; drafts simulated on past images; two-person approval; activation and rollback audited.",
+  "api": "/v1/calibration/summary"
+ },
+ {
+  "id": "X-01",
+  "priority": "X",
+  "title": "Data freshness and SLA monitor",
+  "intent": "Prove the 24-hour promise every day.",
+  "behaviour": [
+   "Tracks scene availability → ingestion → indices → actions sent, per scene.",
+   "Freshness map: plots by days since last usable observation.",
+   "Alert when any scene exceeds 20 hours or more than 15% of plots are stale."
+  ],
+  "acceptance": [
+   "Latency chart and freshness layer on the command centre."
+  ],
+  "v2_screen": "Command centre · Imagery pipeline",
+  "status": "partial",
+  "route": "command",
+  "implementation": "Image-to-action latency and data freshness shown per image and per farm. Automatic alerting on breaches is not yet wired to monitoring.",
+  "api": "/v1/overview"
+ },
+ {
+  "id": "X-02",
+  "priority": "X",
+  "title": "Field validation loop",
+  "intent": "Every alert an LRP checks makes the rules better.",
+  "behaviour": [
+   "LRP marks an alert Confirmed / Not found / Other cause, with a photo.",
+   "Outcomes feed precision tracking and threshold tuning.",
+   "Validation required on 20% of High alerts, sampled."
+  ],
+  "acceptance": [
+   "Precision per rule updates weekly."
+  ],
+  "v2_screen": "Field cards · Rule calibration",
+  "status": "implemented",
+  "route": "workflow",
+  "implementation": "LRP records confirmed / partly / not found with photos and location; geo-fence distance stored; outcomes drive precision.",
+  "api": "/v1/alerts/{id}/validations, /v1/media"
+ },
+ {
+  "id": "X-03",
+  "priority": "X",
+  "title": "Scene compare and change map",
+  "intent": "Show what changed since the last pass.",
+  "behaviour": [
+   "Change mode on the zone map: index difference against the previous usable scene.",
+   "Side-by-side or swipe between two dates.",
+   "Only usable-to-usable comparisons are allowed."
+  ],
+  "acceptance": [
+   "Change map in plot intelligence."
+  ],
+  "v2_screen": "Plot intelligence",
+  "status": "implemented",
+  "route": "plot",
+  "implementation": "'Change since last image' layer compares matching 10 m cells between two dates.",
+  "api": "/v1/farms/{id}/plot"
+ },
+ {
+  "id": "X-04",
+  "priority": "X",
+  "title": "Weather context on every trend",
+  "intent": "Read crop signals next to the rain that explains them.",
+  "behaviour": [
+   "Weekly rainfall bars under the trend chart (WINDS/IMD via M5).",
+   "Koleroga risk window shading during Jun–Sep."
+  ],
+  "acceptance": [
+   "Rainfall shown under trend chart."
+  ],
+  "v2_screen": "Plot intelligence",
+  "status": "implemented",
+  "route": "plot",
+  "implementation": "Weekly rainfall under every trend; weather in rules (humidity, rain, dry spells).",
+  "api": "/v1/farms/{id}/trend"
+ },
+ {
+  "id": "X-05",
+  "priority": "X",
+  "title": "Explainability panel",
+  "intent": "Anyone can see why an action was generated.",
+  "behaviour": [
+   "Inputs, thresholds met, PoP check, product approval, calendar impact, confidence."
+  ],
+  "acceptance": [
+   "Detail panel on every action."
+  ],
+  "v2_screen": "Action engine",
+  "status": "implemented",
+  "route": "workflow",
+  "implementation": "Every item stores the full evaluation trace: each condition's value, threshold and result.",
+  "api": "/v1/alerts/{id}"
+ },
+ {
+  "id": "X-06",
+  "priority": "X",
+  "title": "Waterlogging and drainage detection",
+  "intent": "Catch standing water in low-lying blocks during the monsoon.",
+  "behaviour": [
+   "NDWI anomaly plus Sentinel-1 backscatter drop after heavy rain.",
+   "Rule R-DRN-04."
+  ],
+  "acceptance": [
+   "Waterlogging appears as an issue type."
+  ],
+  "v2_screen": "Exception dashboard · Action engine",
+  "status": "implemented",
+  "route": "exceptions",
+  "implementation": "Waterlogging rule (R-DRN-04) and waterlogged zones in the 10 m map.",
+  "api": "rules"
+ },
+ {
+  "id": "X-07",
+  "priority": "X",
+  "title": "Age-cohort and intercrop normalisation",
+  "intent": "Compare like with like.",
+  "behaviour": [
+   "Peer groups and thresholds split by age cohort (young, mature, old) and intercrop class (pepper, banana, cocoa, none)."
+  ],
+  "acceptance": [
+   "Peer definition shown on plot statistics."
+  ],
+  "v2_screen": "Plot intelligence",
+  "status": "partial",
+  "route": "plot",
+  "implementation": "Similar-farm cohorts by configurable fields (taluk, irrigation, intercrop group). Plantation age is not in the survey yet.",
+  "api": "rule-set engine.cohort_fields"
+ },
+ {
+  "id": "X-08",
+  "priority": "X",
+  "title": "Weekly farm health report",
+  "intent": "One weekly summary per farmer (FR-ADV-06).",
+  "behaviour": [
+   "Labels, change since last week, weather outlook, top 2–3 actions, audio read-aloud."
+  ],
+  "acceptance": [
+   "Report button on plot screen."
+  ],
+  "v2_screen": "Plot intelligence",
+  "status": "planned",
+  "route": null,
+  "implementation": "Weekly farm health report: the data exists (farmer view, labels); the scheduled report is not built.",
+  "api": ""
+ },
+ {
+  "id": "X-09",
+  "priority": "X",
+  "title": "Alert subscriptions",
+  "intent": "Each role chooses what reaches it, and how.",
+  "behaviour": [
+   "Subscribe by FPO, issue type, priority; channel email, app, WhatsApp.",
+   "Frequency caps per M14."
+  ],
+  "acceptance": [
+   "De-duplicated, escalated if unacknowledged."
+  ],
+  "v2_screen": "Command centre",
+  "status": "partial",
+  "route": "workflow",
+  "implementation": "Notifications go to the assigned LRP and escalation roles; personal alert subscriptions are not built.",
+  "api": ""
+ },
+ {
+  "id": "X-10",
+  "priority": "X",
+  "title": "Audit trail on actions and rules",
+  "intent": "Every generation, approval and override is traceable (FR-AI-05).",
+  "behaviour": [
+   "Who, what, when, before/after for actions, overrides, rule versions."
+  ],
+  "acceptance": [
+   "Approval trail shown."
+  ],
+  "v2_screen": "Action engine · Rule calibration",
+  "status": "implemented",
+  "route": "config",
+  "implementation": "Append-only audit log of every rule, configuration, workflow and data change.",
+  "api": "/v1/audit"
+ },
+ {
+  "id": "X-11",
+  "priority": "X",
+  "title": "Offline maps for LRPs",
+  "intent": "Zone maps work where there is no signal.",
+  "behaviour": [
+   "Village tiles and zone overlays cached on assignment; refreshed on sync.",
+   "Show the cache date on every offline map."
+  ],
+  "acceptance": [
+   "Card works in airplane mode."
+  ],
+  "v2_screen": "Field cards",
+  "status": "partial",
+  "route": "field",
+  "implementation": "Field app keeps drafts offline; offline map tiles are not cached yet.",
+  "api": ""
+ },
+ {
+  "id": "X-12",
+  "priority": "X",
+  "title": "Supply-at-risk link to buyer planning",
+  "intent": "Turn crop risk into tonnes the buyer can plan around.",
+  "behaviour": [
+   "Forecast volume on Act-status plots summed by FPO, feeding D2 'Supply risk map'."
+  ],
+  "acceptance": [
+   "Panel on exception dashboard."
+  ],
+  "v2_screen": "Exception dashboard",
+  "status": "partial",
+  "route": "exceptions",
+  "implementation": "Supply at risk by society from survey yields; the link to buyer planning (marketplace) is not wired.",
+  "api": "/v1/exceptions"
+ },
+ {
+  "id": "X-13",
+  "priority": "X",
+  "title": "Workflow board (new in v2)",
+  "intent": "One place to move every signal to a verified result.",
+  "behaviour": [
+   "Stages: New, In review, Approved, In field, Verified, Closed; rejection with reason.",
+   "Item types: crop action, boundary walk, data fix.",
+   "SLA due dates by priority (High 2 days, Medium 5, Low 10); overdue items escalate (FR-FLD-04).",
+   "Full audit trail per item; LRP assignment by taluk cluster."
+  ],
+  "acceptance": [
+   "Every transition logged with who, what, when.",
+   "Rejected reasons feed rule calibration."
+  ],
+  "v2_screen": "Workflow board",
+  "status": "implemented",
+  "route": "workflow",
+  "implementation": "Board with New, In review, Approved, In field, Verified, Closed; crop actions, boundary walks, data fixes; SLA due dates; escalation to FPO manager then agronomy lead.",
+  "api": "/v1/board, /v1/work-items"
+ },
+ {
+  "id": "X-14",
+  "priority": "X",
+  "title": "Coverage and enrolment funnel (new in v2)",
+  "intent": "Track how much of the surveyed supply base the satellite can see.",
+  "behaviour": [
+   "Funnel: surveyed → submitted → GPS point → boundary walked → valid boundary (≥ 6 points).",
+   "Villages ranked by areca acres without zone-level monitoring; one-click boundary-walk requests."
+  ],
+  "acceptance": [
+   "Funnel numbers reconcile with the survey file."
+  ],
+  "v2_screen": "Coverage & enrolment",
+  "status": "implemented",
+  "route": "coverage",
+  "implementation": "Funnel from survey to monitoring; villages ranked by acres without zone-level monitoring; boundary-walk requests create LRP tasks.",
+  "api": "/v1/coverage"
+ },
+ {
+  "id": "X-15",
+  "priority": "X",
+  "title": "Data readiness queue (new in v2)",
+  "intent": "Fix survey records before they mislead the satellite.",
+  "behaviour": [
+   "Checks: 3–5 point boundaries, drafts, missing GPS, implausible areca tree density, walked vs declared area > 10%, missing age.",
+   "Issues routed to the data steward through the workflow."
+  ],
+  "acceptance": [
+   "Each farmer shows its open data issues."
+  ],
+  "v2_screen": "Coverage & enrolment · Farmers & plots",
+  "status": "implemented",
+  "route": "coverage",
+  "implementation": "Checks: 3–5 point boundaries, drafts, missing or shared GPS, implausible density, walked vs declared >10%, missing age; routed to the data steward.",
+  "api": "/v1/coverage"
+ }
+]
