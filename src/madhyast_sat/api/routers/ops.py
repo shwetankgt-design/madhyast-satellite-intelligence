@@ -75,6 +75,47 @@ def evaluate(body: schemas.EvaluateBody, session: Session = Depends(get_session)
                 None if body.farm_ids else f"evaluate_rules:{body.programme or '*'}:{as_of}", p)
 
 
+@router.get("/pipeline/data-status")
+def data_status(session: Session = Depends(get_session), _: Principal = Depends(require("pipeline:run"))):
+    """Data pull screen: what has been fetched (per sensor and month), what is processed, and recent pulls."""
+    by_col = []
+    for col, tot, last_acq, first_acq, last_found in session.execute(
+            select(Scene.collection, func.count(), func.max(Scene.acquired_at), func.min(Scene.acquired_at),
+                   func.max(Scene.discovered_at)).group_by(Scene.collection)):
+        st = dict(session.execute(select(Scene.status, func.count()).where(Scene.collection == col)
+                                  .group_by(Scene.status)).all())
+        by_col.append({"collection": col, "scenes": tot, "first_image": first_acq, "latest_image": last_acq,
+                       "last_fetched_at": last_found, "by_status": st})
+    month = func.to_char(Scene.acquired_at, "YYYY-MM")
+    months = [{"month": m, "collection": c, "scenes": n, "processed": pr, "pending": n - pr - sk, "skipped": sk}
+              for m, c, n, pr, sk in session.execute(
+                  select(month, Scene.collection, func.count(),
+                         func.count().filter(Scene.status == "processed"),
+                         func.count().filter(Scene.status.in_(("skipped", "failed"))))
+                  .group_by(month, Scene.collection).order_by(month.desc(), Scene.collection))]
+    pulls = [{"id": j.id, "status": j.status, "requested": j.payload, "created_at": j.created_at,
+              "finished_at": j.finished_at, "new_scenes": (j.result or {}).get("new"),
+              "regions": (j.result or {}).get("regions"), "error": (j.last_error or "")[:300] or None}
+             for j in session.scalars(select(Job).where(Job.kind == "ingest_scenes").order_by(Job.id.desc()).limit(25))]
+    queue = dict(session.execute(select(Job.status, func.count()).where(
+        Job.kind == "process_scene", Job.status.in_(("queued", "running", "dead"))).group_by(Job.status)).all())
+    return {"by_collection": by_col, "by_month": months, "pulls": pulls,
+            "process_queue": {"queued": queue.get("queued", 0), "running": queue.get("running", 0),
+                              "failed": queue.get("dead", 0)},
+            "pending_scenes": session.scalar(select(func.count()).where(Scene.status == "discovered"))}
+
+
+@router.post("/pipeline/process-pending", status_code=202)
+def process_pending(session: Session = Depends(get_session), p: Principal = Depends(require("pipeline:run"))):
+    """Queue processing for every fetched scene that has not been processed yet."""
+    ids = list(session.scalars(select(Scene.id).where(Scene.status == "discovered").order_by(Scene.acquired_at)))
+    queued = sum(1 for i in ids if enqueue(session, "process_scene", {"scene_id": i},
+                                           dedupe_key=f"process_scene:{i}", priority=10))
+    audit.record(session, "pipeline.process_pending", "scene", "*", actor_id=p.user_id, actor_label=p.label,
+                 after={"pending": len(ids), "queued": queued})
+    return {"pending": len(ids), "queued": queued}
+
+
 @router.post("/pipeline/{kind}", status_code=202)
 def other(kind: str, session: Session = Depends(get_session), p: Principal = Depends(require("pipeline:run"))):
     kinds = {"weather": "fetch_weather", "baselines": "compute_baselines", "expire": "expire_alerts",

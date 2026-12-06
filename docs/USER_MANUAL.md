@@ -166,6 +166,19 @@ Data Managers load records in bulk with `madhyast-sat import-farms` (GeoJSON; se
    - Hollow points are partial (cloudy) images; diamonds are radar estimates on cloudy dates.
    - Weekly rainfall is shown underneath.
 
+**Pull satellite data (`#/datapull`)** (Admin, Analyst, Agronomy Lead)
+
+Fetch imagery by hand, for any date range up to 400 days.
+
+1. **Pull images**: choose the satellite, region and dates (or a quick range) and click **Pull satellite data**.
+   Images already fetched are never fetched twice. New ones are processed automatically.
+2. **Process and evaluate**: **Process pending images** queues anything fetched but not yet processed.
+   **Run rules now**, **Rebuild own-normal baselines** and **Fetch weather** are here too. The page refreshes
+   by itself while the worker is busy.
+3. **What has been fetched**: per satellite, the first and latest image, when data was last fetched, and how many
+   images are processed, waiting, skipped (cloud or no farm coverage) or failed.
+4. **Coverage by month** and **Previous pulls** (every search run, by schedule or by hand, with the number of new images).
+
 **Imagery pipeline (`#/pipeline`)** (Admin, Analyst)
 
 - Cloud cover per pass, with the usable threshold and radar passes marked.

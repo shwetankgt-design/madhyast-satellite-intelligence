@@ -422,6 +422,86 @@
     await load();
   });
 
+  // ---------------------------------------------------------------- Data pull (admin): fetch imagery on demand
+  C.register("datapull", async function (v) {
+    var regs = await api("GET", "/regions"), timer = null, alive = true;
+    var COL = { "sentinel-2-l2a": "Sentinel-2 optical (10 m)", "sentinel-1-rtc": "Sentinel-1 radar" };
+    function iso(d) { return d.toISOString().slice(0, 10); }
+    var today = new Date();
+    v.innerHTML = head("Monitor · imagery pipeline · admin", "Pull satellite data",
+      "Fetch images for any date range, process them into farm values, and see what has already been fetched and processed. The scheduler also does this by itself every 6 hours.",
+      ["FR-SAT-01", "FR-SAT-02"], '<button class="btn sm" id="dp-refresh">Refresh</button>') +
+      '<div class="card"><div class="card-head"><div><h2>1. Pull images</h2><p>Searches the public archives (no login needed) and queues processing for every new image found. Images already fetched are never fetched twice.</p></div></div>' +
+      '<div class="grid g4"><label class="field"><span>Satellite</span><select id="dp-col"><option value="sentinel-2-l2a">' + COL["sentinel-2-l2a"] + '</option><option value="sentinel-1-rtc">' + COL["sentinel-1-rtc"] + "</option></select></label>" +
+      '<label class="field"><span>Region</span><select id="dp-reg"><option value="">All enabled regions</option>' + regs.map(function (r) { return '<option value="' + esc(r.code) + '">' + esc(r.name) + "</option>"; }).join("") + "</select></label>" +
+      '<label class="field"><span>From</span><input type="date" id="dp-s" value="' + iso(new Date(today - 10 * 864e5)) + '"></label>' +
+      '<label class="field"><span>To</span><input type="date" id="dp-e" value="' + iso(today) + '"></label></div>' +
+      '<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><span class="small muted">Quick range:</span>' +
+      '<button class="btn sm" data-days="10">Last 10 days</button><button class="btn sm" data-days="30">Last 30 days</button><button class="btn sm" data-days="90">Last 90 days</button><button class="btn sm" data-days="365">Last year</button>' +
+      '<span style="flex:1"></span><button class="btn primary" id="dp-pull">Pull satellite data</button></div>' +
+      '<div class="small muted" id="dp-msg" style="margin-top:8px"></div></div>' +
+      '<div class="card"><div class="card-head"><div><h2>2. Process and evaluate</h2><p>Processing turns each fetched image into per-farm values and 10 m grids. Rules then run on recent images only (last 30 days).</p></div></div>' +
+      '<div id="dp-kpis"></div><div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="dp-proc">Process pending images</button><button class="btn" id="dp-eval">Run rules now</button><button class="btn" id="dp-base">Rebuild own-normal baselines</button><button class="btn" id="dp-wx">Fetch weather</button></div></div>' +
+      '<div class="card"><div class="card-head"><div><h2>What has been fetched</h2><p>By satellite: first and latest image date, when data was last fetched, and how many images are processed.</p></div></div><div id="dp-col-t"></div></div>' +
+      '<div class="grid g2"><div class="card"><div class="card-head"><div><h2>Coverage by month</h2><p>Images fetched and processed for each month.</p></div></div><div id="dp-month"></div></div>' +
+      '<div class="card"><div class="card-head"><div><h2>Previous pulls</h2><p>Every search run, by schedule or by hand.</p></div></div><div id="dp-pulls"></div></div></div>';
+
+    function msg(t, bad) { var e = document.getElementById("dp-msg"); if (e) { e.textContent = t; e.className = "small " + (bad ? "crit" : "muted"); } }
+    function bar(n, tot) { var pc = tot ? Math.round(100 * n / tot) : 0; return '<div style="display:flex;align-items:center;gap:6px"><div style="flex:1;height:6px;background:var(--line);border-radius:3px;min-width:60px"><div style="width:' + pc + '%;height:6px;background:var(--good);border-radius:3px"></div></div><span class="small">' + pc + "%</span></div>"; }
+
+    async function load() {
+      var d = await api("GET", "/pipeline/data-status", undefined, { quiet: true });
+      if (!alive || !document.getElementById("dp-kpis")) return;
+      var q = d.process_queue, busy = q.queued + q.running > 0;
+      document.getElementById("dp-kpis").innerHTML = '<div class="grid g4">' +
+        kpi("Fetched, not yet processed", fn(d.pending_scenes), "images", "Use Process pending images") +
+        kpi("Processing now", fn(q.running), "running", fn(q.queued) + " waiting in the queue") +
+        kpi("Failed", fn(q.failed), "images", q.failed ? "See Jobs & schedules to retry" : "None") +
+        kpi("Worker", busy ? "Working" : "Idle", "", busy ? "This page refreshes by itself" : "Nothing in the queue") + "</div>";
+      document.getElementById("dp-col-t").innerHTML = table([
+        { h: "Satellite", v: function (c) { return esc(COL[c.collection] || c.collection); } },
+        { h: "Images fetched", num: true, v: function (c) { return fn(c.scenes); } },
+        { h: "Processed", v: function (c) { var p = c.by_status.processed || 0; return fn(p) + " " + bar(p, c.scenes); } },
+        { h: "Waiting", num: true, v: function (c) { return fn(c.by_status.discovered || 0); } },
+        { h: "Skipped / failed", num: true, v: function (c) { return fn((c.by_status.skipped || 0) + (c.by_status.failed || 0)); } },
+        { h: "First image", v: function (c) { return fd(c.first_image); } }, { h: "Latest image", v: function (c) { return fd(c.latest_image); } },
+        { h: "Last fetched", v: function (c) { return ft(c.last_fetched_at); } }], d.by_collection);
+      document.getElementById("dp-month").innerHTML = table([
+        { h: "Month", v: function (m) { return m.month; } }, { h: "Satellite", v: function (m) { return esc(m.collection === "sentinel-1-rtc" ? "Sentinel-1" : "Sentinel-2"); } },
+        { h: "Fetched", num: true, v: function (m) { return fn(m.scenes); } }, { h: "Processed", num: true, v: function (m) { return fn(m.processed); } },
+        { h: "Skipped", num: true, v: function (m) { return fn(m.skipped); } },
+        { h: "Waiting", num: true, v: function (m) { return m.pending ? pill(fn(m.pending), "warn") : "0"; } }], d.by_month);
+      document.getElementById("dp-pulls").innerHTML = table([
+        { h: "When", v: function (p) { return ft(p.created_at); } },
+        { h: "Asked for", v: function (p) { var r = p.requested || {}; return esc((r.collection === "sentinel-1-rtc" ? "Sentinel-1" : "Sentinel-2") + (r.start ? " · " + r.start + " to " + (r.end || "today") : " · last 10 days") + (r.region ? " · " + r.region : "")); } },
+        { h: "Status", v: function (p) { return sp(p.status); } },
+        { h: "New images", num: true, v: function (p) { return p.new_scenes == null ? "—" : fn(p.new_scenes); } },
+        { h: "Note", v: function (p) { return '<span class="small">' + esc(p.error ? p.error.split("\n")[0] : (p.new_scenes === 0 ? "nothing new" : "")) + "</span>"; } }], d.pulls);
+      clearTimeout(timer);
+      if (alive && (busy || d.pulls.some(function (p) { return p.status === "queued" || p.status === "running"; }))) timer = setTimeout(load, 5000);
+    }
+    function on(id, f) { var e = document.getElementById(id); if (e) e.onclick = f; }
+    on("dp-refresh", load);
+    document.querySelectorAll("[data-days]").forEach(function (b) { b.onclick = function () {
+      document.getElementById("dp-s").value = iso(new Date(Date.now() - Number(b.dataset.days) * 864e5)); document.getElementById("dp-e").value = iso(new Date()); }; });
+    on("dp-pull", async function () {
+      var s = document.getElementById("dp-s").value, e = document.getElementById("dp-e").value;
+      if (!s || !e || s > e) { msg("Choose a start date that is not after the end date.", true); return; }
+      try {
+        await api("POST", "/pipeline/ingest", { collection: document.getElementById("dp-col").value, region: document.getElementById("dp-reg").value || null, start: s, end: e });
+        msg("Search queued for " + s + " to " + e + ". New images are processed automatically; watch the status above."); M.toast("Satellite pull queued"); load();
+      } catch (x) { msg(x.message, true); }
+    });
+    on("dp-proc", async function () { try { var r = await api("POST", "/pipeline/process-pending"); M.toast(r.queued + " images queued for processing"); load(); } catch (x) { msg(x.message, true); } });
+    on("dp-eval", async function () { try { await api("POST", "/pipeline/evaluate", { programme: state.programme }); M.toast("Rule run queued"); load(); } catch (x) { msg(x.message, true); } });
+    on("dp-base", async function () { try { await api("POST", "/pipeline/baselines"); M.toast("Baseline rebuild queued"); load(); } catch (x) { msg(x.message, true); } });
+    on("dp-wx", async function () { try { await api("POST", "/pipeline/weather"); M.toast("Weather fetch queued"); load(); } catch (x) { msg(x.message, true); } });
+    var stop = new MutationObserver(function () { if (!document.getElementById("dp-kpis")) { alive = false; clearTimeout(timer); stop.disconnect(); } });
+    stop.observe(document.body, { childList: true, subtree: true });
+    await load();
+  });
+
+
   // ---------------------------------------------------------------- Imagery pipeline (FR-SAT-01..04)
 
   C.register("pipeline", async function (v) {

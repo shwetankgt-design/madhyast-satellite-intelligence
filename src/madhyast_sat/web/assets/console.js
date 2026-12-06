@@ -29,6 +29,7 @@
     { id: "command", label: "Command centre", icon: "dash", sec: "Monitor" },
     { id: "plot", label: "Plot intelligence", icon: "map", sec: "Monitor" },
     { id: "pipeline", label: "Imagery pipeline", icon: "ops", sec: "Monitor", perm: "scenes:read" },
+    { id: "datapull", label: "Pull satellite data", icon: "ops", sec: "Monitor", perm: "pipeline:run" },
     { id: "workflow", label: "Workflow board", icon: "rules", sec: "Act" },
     { id: "field-preview", label: "Field & farmer app", icon: "field", sec: "Act" },
     { id: "rules", label: "Rule engine", icon: "rules", sec: "Govern", perm: "rules:read" },

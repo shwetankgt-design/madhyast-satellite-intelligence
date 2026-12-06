@@ -4,6 +4,7 @@ from pathlib import Path
 
 import structlog
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -81,7 +82,8 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
-        return _problem(422, "request is invalid", exc.errors(), request)
+        details = jsonable_encoder(exc.errors(), custom_encoder={Exception: str})
+        return _problem(422, "request is invalid", details, request)
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):

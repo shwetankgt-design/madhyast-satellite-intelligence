@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..security import ROLES
 
@@ -87,6 +87,14 @@ class IngestBody(BaseModel):
     region: str | None = Field(None, description="One region; default all enabled regions")
     start: date | None = None
     end: date | None = None
+
+    @model_validator(mode="after")
+    def _window(self):
+        if self.start and self.end and self.start > self.end:
+            raise ValueError("start must not be after end")
+        if self.start and self.end and (self.end - self.start).days > 400:
+            raise ValueError("pull at most 400 days at a time")
+        return self
 
 
 class EvaluateBody(BaseModel):

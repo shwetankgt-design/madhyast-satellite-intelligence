@@ -624,3 +624,23 @@ def test_farm_health_ignores_unmonitored_ids(world, db):
 
     assert insights.farm_health(db, None, [-1]) == []
     assert len(insights.farm_health(db, None, [world["farms"][0].id, -1])) == 1
+
+
+def test_data_pull_status_and_process_pending(db, world):
+    from fastapi.testclient import TestClient
+
+    from madhyast_sat.api.app import create_app
+
+    c = TestClient(create_app())
+    adm = c.post("/v1/auth/dev-login", json={"subject": "lrp-sagar"}).json()
+    assert c.get("/v1/pipeline/data-status", headers={"Authorization": f"Bearer {adm['token']}"}).status_code == 403
+    user(db, "admin-p", ["admin"])
+    db.commit()
+    h = {"Authorization": f"Bearer {c.post('/v1/auth/dev-login', json={'subject': 'admin-p'}).json()['token']}"}
+    d = c.get("/v1/pipeline/data-status", headers=h).json()
+    assert d["by_collection"][0]["collection"] == "sentinel-2-l2a" and d["by_collection"][0]["scenes"] == 2
+    assert d["by_month"] and d["pending_scenes"] == 2
+    assert c.post("/v1/pipeline/process-pending", headers=h).json() == {"pending": 2, "queued": 2}
+    assert c.post("/v1/pipeline/process-pending", headers=h).json()["queued"] == 0  # no duplicates
+    bad = c.post("/v1/pipeline/ingest", headers=h, json={"start": "2026-05-01", "end": "2026-01-01"})
+    assert bad.status_code == 422
