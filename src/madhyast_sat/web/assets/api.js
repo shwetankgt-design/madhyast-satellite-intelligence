@@ -12,7 +12,7 @@
 
   var session = store(KEY);
   // Sessions saved before the server sent its permission list: sign in again so the menu matches the server.
-  if (session && !(session.user && session.user.permissions)) { session = null; store(KEY, null); }
+  if (session && !(session.user && session.user.permissions && session.user.screens)) { session = null; store(KEY, null); }
   // Native app (Capacitor): pages are served from the phone, the API lives on a server the user configures.
   var IS_APP = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   function base() { return IS_APP ? (store("madhyast.server") || "") : ""; }
@@ -79,6 +79,10 @@
     return !!perms && (perms.indexOf("*") >= 0 || perms.indexOf(perm) >= 0);
   }
 
+  // Console tabs this user may open (server list, security.ROLE_SCREENS).
+  function screens() { return (session && session.user && session.user.screens) || []; }
+  function canScreen(id) { var s = screens(); return s.indexOf("*") >= 0 || s.indexOf(id) >= 0; }
+
   async function renderLogin(root, title, subtitle) {
     var users = [], err = null;
     try { users = await api("GET", "/auth/dev-users", undefined, { quiet: true }); } catch (e) { users = []; err = e.message; }
@@ -131,6 +135,6 @@
     return close;
   }
 
-  window.M = { isApp: IS_APP, url: url, base: base, api: api, esc: esc, toast: toast, store: store, logout: logout, can: can, renderLogin: renderLogin,
+  window.M = { isApp: IS_APP, url: url, base: base, api: api, esc: esc, toast: toast, store: store, logout: logout, can: can, canScreen: canScreen, screens: screens, renderLogin: renderLogin,
     fmtDate: fmtDate, fmtTime: fmtTime, fmtNum: fmtNum, modal: modal, get session() { return session; } };
 })();

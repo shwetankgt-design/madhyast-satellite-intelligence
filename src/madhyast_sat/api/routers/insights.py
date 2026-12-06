@@ -18,20 +18,20 @@ from ...config import get_settings
 from ...errors import Invalid
 from ...media import signed_url
 from ...models import OPEN_ALERT_STATUSES, Alert, AppUser, Farm, Farmer, Media
-from ...security import Principal, get_session, require
+from ...security import Principal, get_session, require, require_screen
 from .. import serializers
 
 router = APIRouter(tags=["programme views"])
 
 
-@router.get("/overview")
+@router.get("/overview", dependencies=[Depends(require_screen("today", "command"))])
 def overview(programme: str | None = None, session: Session = Depends(get_session),
              _: Principal = Depends(require("farms:read"))):
     """Today and Command centre: status mix, by taluk and society, attention, latency, follow-through, signals."""
     return insights.overview(session, programme)
 
 
-@router.get("/health")
+@router.get("/health", dependencies=[Depends(require_screen("farmers", "today", "command"))])
 def health(programme: str | None = None, status: str | None = None, taluk: str | None = None,
            tier: str | None = None, q: str | None = None, session: Session = Depends(get_session),
            p: Principal = Depends(require("farms:read"))):
@@ -50,7 +50,7 @@ def health(programme: str | None = None, status: str | None = None, taluk: str |
     return sorted(recs, key=lambda r: (-r["risk"], r["external_id"]))
 
 
-@router.get("/exceptions")
+@router.get("/exceptions", dependencies=[Depends(require_screen("exceptions"))])
 def exceptions(programme: str | None = None, taluk: str | None = None, society: str | None = None,
                issue: str | None = None, top: int = Query(30, ge=1, le=500),
                session: Session = Depends(get_session), p: Principal = Depends(require("farms:read"))):
@@ -60,31 +60,31 @@ def exceptions(programme: str | None = None, taluk: str | None = None, society: 
     return out
 
 
-@router.get("/coverage")
+@router.get("/coverage", dependencies=[Depends(require_screen("coverage"))])
 def coverage(region: str | None = None, session: Session = Depends(get_session),
              _: Principal = Depends(require("farms:read"))):
     return insights.coverage(session, region)
 
 
-@router.get("/pipeline/overview")
+@router.get("/pipeline/overview", dependencies=[Depends(require_screen("pipeline"))])
 def pipeline_overview(session: Session = Depends(get_session), _: Principal = Depends(require("scenes:read"))):
     return insights.pipeline(session)
 
 
-@router.get("/calibration/summary")
+@router.get("/calibration/summary", dependencies=[Depends(require_screen("calibration"))])
 def calibration_summary(programme: str, session: Session = Depends(get_session),
                         _: Principal = Depends(require("calibration:read"))):
     return insights.calibration_summary(session, programme)
 
 
-@router.get("/farms/{farm_id}/plot")
+@router.get("/farms/{farm_id}/plot", dependencies=[Depends(require_screen("plot", "farmers"))])
 def farm_plot(farm_id: int, obs_date: date | None = Query(None, alias="date"), index: str = "NDVI",
               session: Session = Depends(get_session), p: Principal = Depends(require("farms:read"))):
     scope.check_farm(p, session.get(Farm, farm_id), farm_id)
     return plot.plot_intelligence(session, farm_id, obs_date, index)
 
 
-@router.get("/farms/{farm_id}/trend")
+@router.get("/farms/{farm_id}/trend", dependencies=[Depends(require_screen("plot", "farmers"))])
 def farm_trend(farm_id: int, index: str = "NDVI", start: date | None = None, end: date | None = None,
                session: Session = Depends(get_session), p: Principal = Depends(require("farms:read"))):
     scope.check_farm(p, session.get(Farm, farm_id), farm_id)

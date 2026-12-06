@@ -560,12 +560,14 @@ def test_territory_scoping_and_field_officer_limits(db, world):
     own = world["farms"][0]
     assert c.get(f"/v1/farms/{own.id}", headers=lrp).status_code == 200
     assert c.get(f"/v1/farms/{far.id}", headers=lrp).status_code == 404
-    assert c.get(f"/v1/farms/{far.id}/plot", headers=lrp).status_code == 404
+    assert c.get(f"/v1/farms/{far.id}/plot", headers=lrp).status_code == 403  # no Plot intelligence tab
     assert c.get(f"/v1/field/registrations/{far.external_id}", headers=lrp).status_code == 404
     listed = {f["external_id"] for f in c.get("/v1/farms", headers=lrp).json()["items"]}
     assert own.external_id in listed and far.external_id not in listed
-    mapped = {f["properties"]["external_id"] for f in c.get("/v1/map/farms", headers=lrp).json()["features"]}
-    assert far.external_id not in mapped
+    assert c.get("/v1/map/farms", headers=lrp).status_code == 403  # an LRP has no map tab
+    mapped = {f["properties"]["external_id"] for f in c.get("/v1/map/farms?monitored_only=false",
+                                                              headers=fpo).json()["features"]}
+    assert mapped == {far.external_id}
     assert {f["external_id"] for f in c.get("/v1/farms", headers=fpo).json()["items"]} == {far.external_id}
 
     # bulk import and work items are office work
@@ -644,3 +646,34 @@ def test_data_pull_status_and_process_pending(db, world):
     assert c.post("/v1/pipeline/process-pending", headers=h).json()["queued"] == 0  # no duplicates
     bad = c.post("/v1/pipeline/ingest", headers=h, json={"start": "2026-05-01", "end": "2026-01-01"})
     assert bad.status_code == 422
+
+
+def test_each_role_gets_only_its_own_tabs(db, world):
+    from fastapi.testclient import TestClient
+
+    from madhyast_sat.api.app import create_app
+    from madhyast_sat.security import screens_for
+
+    assert screens_for(["field_officer"]) == ["workflow"] and screens_for(["admin"]) == ["*"]
+    assert "datapull" in screens_for(["analyst", "viewer"]) and "rules" not in screens_for(["viewer"])
+    user(db, "view-t", ["viewer"])
+    user(db, "dm-t", ["data_manager"])
+    db.commit()
+    c = TestClient(create_app())
+
+    def login(sub):
+        r = c.post("/v1/auth/dev-login", json={"subject": sub}).json()
+        return {"Authorization": f"Bearer {r['token']}"}, r["user"]
+
+    lrp, u = login("lrp-sagar")
+    assert u["screens"] == ["workflow"]
+    assert c.get("/v1/overview", headers=lrp).status_code == 403
+    assert c.get("/v1/exceptions", headers=lrp).status_code == 403
+    assert c.get("/v1/board", headers=lrp).status_code == 200
+    viewer, _ = login("view-t")
+    assert c.get("/v1/overview", headers=viewer).status_code == 200
+    assert c.get("/v1/pipeline/overview", headers=viewer).status_code == 403
+    assert c.get("/v1/rule-sets", headers=viewer).status_code == 403
+    dm, _ = login("dm-t")
+    assert c.get("/v1/coverage", headers=dm).status_code == 200
+    assert c.get("/v1/exceptions", headers=dm).status_code == 403

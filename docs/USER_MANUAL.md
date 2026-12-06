@@ -80,7 +80,21 @@ roles. To switch user, click **Sign out** (bottom-left in the console, top-right
 | LRP Sagar 01 / Thirthahalli 01 / Shivamogga 01 | `field_officer` | Field app: register farmers, walk boundaries, do assigned field checks |
 | — | `viewer` | Read-only |
 
-Menu items you cannot use are hidden.
+Each user sees only their own tabs. A tab that is not theirs is hidden, typing its address takes them to their
+first tab, and the server refuses its data (403).
+
+| Role | Console tabs |
+|---|---|
+| Admin | All |
+| Agronomy Lead | Today, Coverage, Farmers, Farm registry, Exceptions, Command centre, Plot, Imagery pipeline, Workflow board, Field and farmer app, Rule calibration, Requirements |
+| FPO manager | Today, Farmers, Exceptions, Command centre, Plot, Workflow board |
+| Analyst | Today, Farmers, Exceptions, Command centre, Plot, Imagery pipeline, Pull satellite data, Rule calibration, Rule engine |
+| Rule author, Rule approver | Rule engine, Rule calibration |
+| Data Manager | Coverage, Farmers, Farm registry |
+| Field officer (LRP) | Workflow board (own tasks), plus the field app |
+| Viewer | Today, Farmers, Exceptions, Command centre, Plot |
+
+A user with several roles gets all of their tabs. The list is `ROLE_SCREENS` in `security.py`.
 
 **Territory.** Field officers and FPO managers work only inside their territory (the areas set on their user,
 e.g. `--areas Sagar`). They see, edit and are assigned only farms there. Asking for a farm outside it answers

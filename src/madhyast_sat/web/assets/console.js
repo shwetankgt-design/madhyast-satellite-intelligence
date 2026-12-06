@@ -96,7 +96,7 @@
     var u = M.session.user;
     var lastSec = null;
     root.innerHTML = '<div class="shell"><aside class="side" id="side"><div class="brand"><div class="brand-mark">M</div><div><b>Madhyast</b><span>Satellite Intelligence</span></div></div>' +
-      ROUTES.filter(function (r) { return !r.perm || M.can(r.perm); }).map(function (r) {
+      ROUTES.filter(function (r) { return M.canScreen(r.id) && (!r.perm || M.can(r.perm)); }).map(function (r) {
         var sec = r.sec !== lastSec && r.sec ? '<div class="nav-sec">' + esc(r.sec) + "</div>" : "";
         lastSec = r.sec;
         return sec + '<a class="nav" href="#/' + r.id + '" data-r="' + r.id + '">' + icon(r.icon) + esc(r.label) + "</a>";
@@ -146,6 +146,14 @@
     var view = document.getElementById("view");
     document.getElementById("side").classList.remove("open");
     var navId = parts[0] === "alert" ? "workflow" : parts[0] === "ruleset" ? "rules" : parts[0];
+    // Each user opens only their own tabs, also when typing the address by hand.
+    var allowed = ROUTES.filter(function (x) { return M.canScreen(x.id) && (!x.perm || M.can(x.perm)); });
+    if (!allowed.some(function (x) { return x.id === navId; })) {
+      var first = allowed[0];
+      if (first && location.hash.replace(/^#\/?/, "") !== first.id) { location.hash = "#/" + first.id; return; }
+      view.innerHTML = '<div class="note crit">Your role has no tabs in the web console. Ask an administrator.</div>';
+      return;
+    }
     document.querySelectorAll(".nav[data-r]").forEach(function (a) { a.classList.toggle("on", a.dataset.r === navId); });
     view.innerHTML = '<div class="empty">Loading…</div>';
     try {

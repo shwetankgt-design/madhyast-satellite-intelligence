@@ -18,7 +18,7 @@ ROLES = ("admin", "agronomist", "fpo_manager", "rule_author", "rule_approver", "
          "data_manager", "viewer", "service")
 
 ROLE_PERMISSIONS: dict[str, set[str]] = {
-    "viewer": {"farms:read", "alerts:read", "rules:read", "scenes:read", "calibration:read", "config:read"},
+    "viewer": {"farms:read", "alerts:read", "config:read"},
     "analyst": {"farms:read", "alerts:read", "alerts:write", "rules:read", "scenes:read", "calibration:read",
                 "rules:simulate", "pipeline:run", "config:read"},
     "field_officer": {"farms:read", "farms:write", "alerts:read", "alerts:write", "validations:write",
@@ -38,6 +38,29 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "service": {"pipeline:run", "scheduler:tick"},
     "admin": {"*"},
 }
+
+# Console tabs each role may open (ids match the web console routes). A user with several roles gets the union.
+# "*" = every tab. The console hides everything else and refuses to open it by address.
+ROLE_SCREENS: dict[str, list[str]] = {
+    "admin": ["*"],
+    "agronomist": ["today", "coverage", "farmers", "registry", "exceptions", "command", "plot", "workflow",
+                   "field-preview", "calibration", "requirements", "pipeline"],
+    "fpo_manager": ["today", "farmers", "exceptions", "command", "plot", "workflow"],
+    "analyst": ["today", "farmers", "exceptions", "command", "plot", "pipeline", "datapull", "calibration", "rules"],
+    "rule_author": ["rules", "calibration"],
+    "rule_approver": ["rules", "calibration"],
+    "data_manager": ["coverage", "farmers", "registry"],
+    "field_officer": ["workflow"],
+    "viewer": ["today", "farmers", "exceptions", "command", "plot"],
+}
+
+
+def screens_for(roles) -> list[str]:
+    out: list[str] = []
+    for r in roles or []:
+        out += [x for x in ROLE_SCREENS.get(r, []) if x not in out]
+    return ["*"] if "*" in out else out
+
 
 # Roles limited to their own territory (see scope.py). A user who also holds an office role is not limited.
 SCOPED_ROLES = {"field_officer", "fpo_manager"}
@@ -160,6 +183,17 @@ def require(permission: str):
     def dep(p: Principal = Depends(current_principal)) -> Principal:
         if not p.can(permission):
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"missing permission {permission}")
+        return p
+
+    return dep
+
+
+def require_screen(*screen_ids: str):
+    """Data behind a console tab is served only to users who have that tab (or one of them)."""
+    def dep(p: Principal = Depends(current_principal)) -> Principal:
+        have = screens_for(p.roles)
+        if "*" not in have and not set(screen_ids) & set(have):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "your role does not include this part of the console")
         return p
 
     return dep

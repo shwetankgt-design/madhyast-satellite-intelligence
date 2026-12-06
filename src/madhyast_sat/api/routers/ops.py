@@ -13,7 +13,7 @@ from ...jobs.queue import enqueue
 from ...models import AppUser, AuditLog, IndexDefinition, Job, Scene, Schedule
 from ...processing import expressions
 from ...rules.runner import LIVE_RUN_MAX_AGE_DAYS, too_old_for_live_run
-from ...security import Principal, get_session, permissions_for, require
+from ...security import Principal, get_session, permissions_for, require, require_screen, screens_for
 from .. import schemas
 
 router = APIRouter(tags=["operations"])
@@ -21,7 +21,7 @@ router = APIRouter(tags=["operations"])
 
 # ---------------------------------------------------------------- scenes & pipeline
 
-@router.get("/scenes")
+@router.get("/scenes", dependencies=[Depends(require_screen("pipeline", "datapull"))])
 def scenes(status: str | None = None, collection: str | None = None, limit: int = Query(50, le=500),
            offset: int = 0, session: Session = Depends(get_session), _: Principal = Depends(require("scenes:read"))):
     q = select(Scene)
@@ -224,7 +224,8 @@ def put_index(code: str, body: schemas.IndexBody, session: Session = Depends(get
 def me(session: Session = Depends(get_session), p: Principal = Depends(require("farms:read"))):
     u = session.get(AppUser, p.user_id)
     return {"id": u.id, "subject": u.subject, "name": u.name, "email": u.email, "roles": u.roles,
-            "territory": u.territory, "permissions": permissions_for(u.roles)}
+            "territory": u.territory, "permissions": permissions_for(u.roles),
+            "screens": screens_for(u.roles)}
 
 
 @router.get("/users")

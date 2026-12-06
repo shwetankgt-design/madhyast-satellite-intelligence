@@ -22,7 +22,15 @@ from ...models import (
     RuleSet,
     Scene,
 )
-from ...security import Principal, get_session, issue_local_token, permissions_for, require
+from ...security import (
+    Principal,
+    get_session,
+    issue_local_token,
+    permissions_for,
+    require,
+    require_screen,
+    screens_for,
+)
 
 router = APIRouter(tags=["field app"])
 
@@ -54,7 +62,7 @@ def dev_login(body: DevLogin, session: Session = Depends(get_session)):
         raise HTTPException(404, "unknown user")
     return {"token": issue_local_token(u.subject, u.name, u.email, hours=12),
             "user": {"id": u.id, "subject": u.subject, "name": u.name, "roles": u.roles,
-                     "permissions": permissions_for(u.roles)}}
+                     "permissions": permissions_for(u.roles), "screens": screens_for(u.roles)}}
 
 
 # ---------------------------------------------------------------- field registration
@@ -167,7 +175,7 @@ def get_registration(external_id: str, session: Session = Depends(get_session),
 # ---------------------------------------------------------------- console data
 
 
-@router.get("/dashboard")
+@router.get("/dashboard", dependencies=[Depends(require_screen("today"))])
 def dashboard(programme: str | None = None, session: Session = Depends(get_session),
               _: Principal = Depends(require("farms:read"))):
     def grouped(*cols, where=()):
@@ -200,7 +208,7 @@ def dashboard(programme: str | None = None, session: Session = Depends(get_sessi
     }
 
 
-@router.get("/map/farms")
+@router.get("/map/farms", dependencies=[Depends(require_screen("today", "command", "coverage"))])
 def map_farms(region: str | None = None, crop: str | None = None, monitored_only: bool = True,
               area: str | None = Query(None, description="Admin area name at any level"),
               session: Session = Depends(get_session), p: Principal = Depends(require("farms:read"))):
