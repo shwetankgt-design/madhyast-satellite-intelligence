@@ -42,7 +42,9 @@ gcloud run jobs update msat-scheduler --project arecanutgt --region asia-south1 
 
 Schema changes: run `alembic upgrade head` as a one-off job with the same settings before updating the service.
 
-## Opening hours: 9:00 AM to 6:00 PM IST, every day
+## Opening hours: 9:00 AM to 6:00 PM IST, Monday to Friday
+
+Start, open and background jobs run Monday to Friday only. The 18:00 close and 18:05 stop run every day, so a site opened by hand at the weekend still closes in the evening.
 
 | Time (IST) | Scheduler job | Action |
 |---|---|---|
