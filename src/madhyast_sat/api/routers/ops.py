@@ -1,6 +1,6 @@
 """Operations: scenes, pipeline triggers, jobs, schedules, index definitions, users, audit."""
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
@@ -99,7 +99,33 @@ def data_status(session: Session = Depends(get_session), _: Principal = Depends(
              for j in session.scalars(select(Job).where(Job.kind == "ingest_scenes").order_by(Job.id.desc()).limit(25))]
     queue = dict(session.execute(select(Job.status, func.count()).where(
         Job.kind == "process_scene", Job.status.in_(("queued", "running", "dead"))).group_by(Job.status)).all())
-    return {"by_collection": by_col, "by_month": months, "pulls": pulls,
+    # Live job view: what each pipeline stage is doing right now, and the latest job events.
+    kinds = ("ingest_scenes", "process_scene", "evaluate_rules", "backfill_farm", "fetch_weather")
+    hour_ago, day_ago = datetime.now(UTC) - timedelta(hours=1), datetime.now(UTC) - timedelta(days=1)
+    stages = {k: {"queued": 0, "running": 0, "done_1h": 0, "failed_24h": 0} for k in kinds}
+    for kind, st, n in session.execute(select(Job.kind, Job.status, func.count()).where(
+            Job.kind.in_(kinds), Job.status.in_(("queued", "running"))).group_by(Job.kind, Job.status)):
+        stages[kind][st] = n
+    for kind, n in session.execute(select(Job.kind, func.count()).where(
+            Job.kind.in_(kinds), Job.status == "succeeded", Job.finished_at >= hour_ago).group_by(Job.kind)):
+        stages[kind]["done_1h"] = n
+    for kind, n in session.execute(select(Job.kind, func.count()).where(
+            Job.kind.in_(kinds), Job.status == "dead", Job.finished_at >= day_ago).group_by(Job.kind)):
+        stages[kind]["failed_24h"] = n
+    for kind, st in session.execute(select(Job.kind, Job.status).where(
+            Job.kind.in_(kinds), Job.status.in_(("succeeded", "dead"))).distinct(Job.kind)
+            .order_by(Job.kind, Job.finished_at.desc().nulls_last())):
+        stages[kind]["last"] = st
+    recent = [{"id": j.id, "kind": j.kind, "status": j.status, "created_at": j.created_at, "started_at": j.locked_at,
+               "finished_at": j.finished_at, "payload": j.payload,
+               "result": {k: v for k, v in (j.result or {}).items() if k in ("new", "farms", "usable", "obs_date",
+                                                                             "runs", "skipped")},
+               "error": (j.last_error or "").split("\n")[0][:160] or None}
+              for j in session.scalars(select(Job).where(Job.kind.in_(kinds))
+                                       .order_by(func.coalesce(Job.finished_at, Job.locked_at, Job.created_at).desc())
+                                       .limit(20))]
+    return {"by_collection": by_col, "by_month": months, "pulls": pulls, "stages": stages, "recent": recent,
+            "server_time": datetime.now(UTC),
             "process_queue": {"queued": queue.get("queued", 0), "running": queue.get("running", 0),
                               "failed": queue.get("dead", 0)},
             "pending_scenes": session.scalar(select(func.count()).where(Scene.status == "discovered"))}

@@ -440,6 +440,8 @@
       '<button class="btn sm" data-days="10">Last 10 days</button><button class="btn sm" data-days="30">Last 30 days</button><button class="btn sm" data-days="90">Last 90 days</button><button class="btn sm" data-days="365">Last year</button>' +
       '<span style="flex:1"></span><button class="btn primary" id="dp-pull">Pull satellite data</button></div>' +
       '<div class="small muted" id="dp-msg" style="margin-top:8px"></div></div>' +
+      '<div class="card"><div class="card-head"><div><h2>Live: how the data is being fetched</h2><p>Each box is one stage of the pipeline. A moving line means work is flowing into that stage right now.</p></div><div class="right small muted" id="dp-live-at"></div></div>' +
+      '<div id="dp-flow" style="overflow-x:auto"></div><h3 style="margin:14px 0 6px;font-size:13px">Latest job events</h3><div id="dp-feed"></div></div>' +
       '<div class="card"><div class="card-head"><div><h2>2. Process and evaluate</h2><p>Processing turns each fetched image into per-farm values and 10 m grids. Rules then run on recent images only (last 30 days).</p></div></div>' +
       '<div id="dp-kpis"></div><div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="dp-proc">Process pending images</button><button class="btn" id="dp-eval">Run rules now</button><button class="btn" id="dp-base">Rebuild own-normal baselines</button><button class="btn" id="dp-wx">Fetch weather</button></div></div>' +
       '<div class="card"><div class="card-head"><div><h2>What has been fetched</h2><p>By satellite: first and latest image date, when data was last fetched, and how many images are processed.</p></div></div><div id="dp-col-t"></div></div>' +
@@ -449,10 +451,67 @@
     function msg(t, bad) { var e = document.getElementById("dp-msg"); if (e) { e.textContent = t; e.className = "small " + (bad ? "crit" : "muted"); } }
     function bar(n, tot) { var pc = tot ? Math.round(100 * n / tot) : 0; return '<div style="display:flex;align-items:center;gap:6px"><div style="flex:1;height:6px;background:var(--line);border-radius:3px;min-width:60px"><div style="width:' + pc + '%;height:6px;background:var(--good);border-radius:3px"></div></div><span class="small">' + pc + "%</span></div>"; }
 
+    var STAGE = [
+      { k: "ingest_scenes", name: "Search archives", line: "public archives, no login" },
+      { k: "process_scene", name: "Process images", line: "cloud mask, farm values, 10 m grids" },
+      { k: "evaluate_rules", name: "Run rules", line: "recent images, live rule set" },
+    ];
+    var KIND = { ingest_scenes: "Search", process_scene: "Process image", evaluate_rules: "Rules", backfill_farm: "Backfill farm", fetch_weather: "Weather" };
+    function stageState(j) { return j.running ? "running" : j.queued ? "waiting" : j.last === "dead" ? "failed" : "idle"; }
+    function drawFlow(d) {
+      var st = d.stages, W = 176, H = 92, y = 40, xs = [16, 248, 480], end = 712;
+      var col = { running: "var(--info)", waiting: "var(--warn)", failed: "var(--crit)", idle: "var(--line)" };
+      var label = { running: "Running", waiting: "Waiting", failed: "Last run failed", idle: "Idle" };
+      var node = function (s, i) {
+        var j = st[s.k], state = stageState(j), x = xs[i], c = col[state];
+        return '<g><rect x="' + x + '" y="' + y + '" width="' + W + '" height="' + H + '" rx="10" fill="var(--surface)" stroke="' + c + '" stroke-width="' + (state === "idle" ? 1.25 : 2.5) + '">' +
+          (state === "running" ? '<animate attributeName="stroke-opacity" values="1;0.3;1" dur="1.4s" repeatCount="indefinite"/>' : "") + "</rect>" +
+          '<text x="' + (x + 12) + '" y="' + (y + 22) + '" font-size="13" font-weight="600" fill="var(--ink)">' + esc(s.name) + "</text>" +
+          '<text x="' + (x + 12) + '" y="' + (y + 38) + '" font-size="10.5" fill="var(--muted)">' + esc(s.line) + "</text>" +
+          '<circle cx="' + (x + 16) + '" cy="' + (y + 58) + '" r="5" fill="' + (state === "idle" ? "var(--muted)" : c) + '">' + (state === "running" ? '<animate attributeName="r" values="4;7;4" dur="1.2s" repeatCount="indefinite"/>' : "") + "</circle>" +
+          '<text x="' + (x + 28) + '" y="' + (y + 62) + '" font-size="12" font-weight="600" fill="var(--ink)">' + label[state] + (j.running ? " (" + j.running + ")" : "") + (j.failed_24h && state !== "failed" ? ' <tspan font-weight="400" fill="var(--crit)">· ' + j.failed_24h + " failed (24 h)</tspan>" : "") + "</text>" +
+          '<text x="' + (x + 12) + '" y="' + (y + 80) + '" font-size="11" fill="var(--ink-2)">' + j.queued + " waiting · " + j.done_1h + " done in last hour</text></g>";
+      };
+      var link = function (x1, x2, live) {
+        return '<line x1="' + x1 + '" y1="' + (y + H / 2) + '" x2="' + (x2 - 6) + '" y2="' + (y + H / 2) + '" stroke="' + (live ? "var(--info)" : "var(--line)") + '" stroke-width="' + (live ? 3 : 1.5) + '"' + (live ? ' stroke-dasharray="6 6"><animate attributeName="stroke-dashoffset" values="12;0" dur="0.6s" repeatCount="indefinite"/></line>' : "/>") +
+          '<path d="M' + (x2 - 8) + " " + (y + H / 2 - 5) + "L" + x2 + " " + (y + H / 2) + "L" + (x2 - 8) + " " + (y + H / 2 + 5) + 'z" fill="' + (live ? "var(--info)" : "var(--muted)") + '"/>';
+      };
+      var busy = function (k) { return st[k].queued + st[k].running > 0; };
+      var wx = st.fetch_weather, bf = st.backfill_farm;
+      var side = function (x, name, j) { var state = stageState(j); return '<g><rect x="' + x + '" y="' + (y + H + 34) + '" width="' + (W + 40) + '" height="40" rx="8" fill="none" stroke="' + col[state] + '" stroke-width="' + (state === "idle" ? 1 : 2) + '"/><text x="' + (x + 12) + '" y="' + (y + H + 58) + '" font-size="12" fill="var(--ink)"><tspan font-weight="600">' + name + "</tspan> · " + label[state] + (j.queued ? ", " + j.queued + " waiting" : "") + "</text></g>"; };
+      document.getElementById("dp-flow").innerHTML = '<svg viewBox="0 0 900 ' + (y + H + 90) + '" style="min-width:720px;width:100%" role="img" aria-label="Live pipeline">' +
+        '<text x="16" y="24" font-size="12" fill="var(--muted)">Images found → processed into farm values → rules → board items</text>' +
+        link(xs[0] + W, xs[1], busy("process_scene")) + link(xs[1] + W, xs[2], busy("evaluate_rules")) + link(xs[2] + W, end, false) +
+        STAGE.map(node).join("") +
+        '<g><rect x="' + end + '" y="' + y + '" width="172" height="' + H + '" rx="10" fill="var(--brand-soft)" stroke="var(--brand)" stroke-width="1.25"/><text x="' + (end + 12) + '" y="' + (y + 22) + '" font-size="13" font-weight="600" fill="var(--ink)">Workflow board</text><text x="' + (end + 12) + '" y="' + (y + 42) + '" font-size="11" fill="var(--ink-2)">new crop actions for</text><text x="' + (end + 12) + '" y="' + (y + 58) + '" font-size="11" fill="var(--ink-2)">agronomist and LRPs</text></g>' +
+        '<line x1="' + (xs[1] + W / 2) + '" y1="' + (y + H + 34) + '" x2="' + (xs[1] + W / 2) + '" y2="' + (y + H + 4) + '" stroke="var(--line)" stroke-width="1.5"/>' +
+        '<line x1="' + (xs[2] + W / 2) + '" y1="' + (y + H + 34) + '" x2="' + (xs[2] + W / 2) + '" y2="' + (y + H + 4) + '" stroke="var(--line)" stroke-width="1.5"/>' +
+        side(xs[1], "Backfill new farms", bf) + side(xs[2], "Weather (NASA POWER)", wx) + "</svg>";
+      document.getElementById("dp-live-at").innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:6px"></span>Live · updated ' + new Date().toLocaleTimeString();
+    }
+    function eventText(j) {
+      var r = j.result || {}, p = j.payload || {};
+      if (j.error) return j.error;
+      if (j.kind === "ingest_scenes") return (p.collection === "sentinel-1-rtc" ? "Sentinel-1" : "Sentinel-2") + (p.start ? " " + p.start + " to " + (p.end || "today") : " last 10 days") + (r.new != null ? ": " + r.new + " new images" : "");
+      if (j.kind === "process_scene") return "Image #" + (p.scene_id || "") + (r.obs_date ? " of " + r.obs_date : "") + (r.farms != null ? ": " + r.farms + " farms, " + (r.usable || 0) + " usable" : "");
+      if (j.kind === "evaluate_rules") return r.skipped ? "skipped: " + r.skipped : "As of " + (p.as_of || "today") + (r.runs ? ": " + r.runs.reduce(function (a, x) { return a + (x.farms || 0); }, 0) + " farms checked" : "");
+      if (j.kind === "backfill_farm") return "Farm #" + (p.farm_id || "") + (r.farms != null ? ": history filled" : "");
+      return "";
+    }
+    function drawFeed(d) {
+      document.getElementById("dp-feed").innerHTML = table([
+        { h: "Time", v: function (j) { return ft(j.finished_at || j.started_at || j.created_at); } },
+        { h: "Step", v: function (j) { return esc(KIND[j.kind] || j.kind); } },
+        { h: "Status", v: function (j) { return sp(j.status === "dead" ? "failed" : j.status); } },
+        { h: "Took", num: true, v: function (j) { return j.finished_at && j.started_at ? Math.max(1, Math.round((Date.parse(j.finished_at) - Date.parse(j.started_at)) / 1000)) + " s" : (j.status === "running" ? "…" : "—"); } },
+        { h: "What happened", v: function (j) { return '<span class="small">' + esc(eventText(j)) + "</span>"; } }], d.recent);
+    }
+
     async function load() {
       var d = await api("GET", "/pipeline/data-status", undefined, { quiet: true });
       if (!alive || !document.getElementById("dp-kpis")) return;
-      var q = d.process_queue, busy = q.queued + q.running > 0;
+      drawFlow(d); drawFeed(d);
+      var q = d.process_queue, busy = Object.keys(d.stages).some(function (k) { return d.stages[k].queued + d.stages[k].running > 0; });
       document.getElementById("dp-kpis").innerHTML = '<div class="grid g4">' +
         kpi("Fetched, not yet processed", fn(d.pending_scenes), "images", "Use Process pending images") +
         kpi("Processing now", fn(q.running), "running", fn(q.queued) + " waiting in the queue") +
@@ -478,7 +537,7 @@
         { h: "New images", num: true, v: function (p) { return p.new_scenes == null ? "—" : fn(p.new_scenes); } },
         { h: "Note", v: function (p) { return '<span class="small">' + esc(p.error ? p.error.split("\n")[0] : (p.new_scenes === 0 ? "nothing new" : "")) + "</span>"; } }], d.pulls);
       clearTimeout(timer);
-      if (alive && (busy || d.pulls.some(function (p) { return p.status === "queued" || p.status === "running"; }))) timer = setTimeout(load, 5000);
+      if (alive) timer = setTimeout(load, busy ? 3000 : 15000);  // live: every 3 s while work is flowing
     }
     function on(id, f) { var e = document.getElementById(id); if (e) e.onclick = f; }
     on("dp-refresh", load);
