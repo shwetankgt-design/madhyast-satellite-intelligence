@@ -3,7 +3,8 @@ FROM python:3.12-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
 
-# rasterio / pyproj / shapely wheels bundle GDAL, PROJ and GEOS: no system GIS packages needed
+# rasterio / pyproj / shapely wheels bundle GDAL, PROJ and GEOS; the GDAL wheel still needs libexpat from the OS
+RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml ./
 COPY src ./src
 RUN pip install --upgrade pip && pip install .

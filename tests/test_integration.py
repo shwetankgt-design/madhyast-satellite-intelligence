@@ -677,3 +677,18 @@ def test_each_role_gets_only_its_own_tabs(db, world):
     dm, _ = login("dm-t")
     assert c.get("/v1/coverage", headers=dm).status_code == 200
     assert c.get("/v1/exceptions", headers=dm).status_code == 403
+
+
+def test_uat_access_code_guards_test_sign_in(db, world, monkeypatch):
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+
+    from madhyast_sat.api.app import create_app
+    from madhyast_sat.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "uat_access_code", SecretStr("open-sesame"))
+    c = TestClient(create_app())
+    assert c.get("/v1/auth/dev-users").status_code == 403
+    assert c.post("/v1/auth/dev-login", json={"subject": "lrp-sagar"}).status_code == 403
+    assert c.get("/v1/auth/dev-users", headers={"X-UAT-Code": "wrong"}).status_code == 403
+    assert c.get("/v1/auth/dev-users", headers={"X-UAT-Code": "open-sesame"}).status_code == 200

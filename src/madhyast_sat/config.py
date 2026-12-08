@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
     local_jwt_secret: SecretStr = SecretStr("change-me-local-only")
+    # Hosted UAT: test-user sign-in also needs this shared code (header X-UAT-Code). Unset = not required.
+    uat_access_code: SecretStr | None = None
     service_token_audience: str | None = None  # Cloud Scheduler OIDC audience for /internal endpoints
     # The Madhyast Field Android app (Capacitor) calls the API from these WebView origins.
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost", "https://localhost",

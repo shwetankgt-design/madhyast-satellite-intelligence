@@ -1,0 +1,8 @@
+.venv/
+.localdb/
+.pytest_cache/
+.ruff_cache/
+mobile/
+uat/
+.git/
+**/__pycache__/

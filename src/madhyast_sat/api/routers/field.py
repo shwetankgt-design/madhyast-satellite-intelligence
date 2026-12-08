@@ -1,9 +1,10 @@
 """Field app (LRP mobile flow), local sign-in for UAT, dashboard and map data for the web console."""
 
+import hmac
 from datetime import date, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -38,10 +39,13 @@ router = APIRouter(tags=["field app"])
 # ---------------------------------------------------------------- local sign-in (UAT only)
 
 
-def _local_only():
+def _local_only(x_uat_code: str | None = Header(None)):
     s = get_settings()
     if s.auth_mode != "local" or s.env not in ("local", "test"):
         raise HTTPException(404, "not available")
+    code = s.uat_access_code.get_secret_value() if s.uat_access_code else ""
+    if code and not hmac.compare_digest((x_uat_code or "").encode(), code.encode()):
+        raise HTTPException(403, "access code required")
 
 
 @router.get("/auth/dev-users", dependencies=[Depends(_local_only)])

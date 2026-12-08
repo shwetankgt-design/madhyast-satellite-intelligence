@@ -50,6 +50,8 @@
     opts = opts || {};
     var headers = { "Content-Type": "application/json" };
     if (session && session.token) headers.Authorization = "Bearer " + session.token;
+    var uat = store("madhyast.uatcode");
+    if (uat) headers["X-UAT-Code"] = uat;
     var res;
     try {
       if (IS_APP && !base()) throw new Error("Set the server address first");
@@ -85,7 +87,17 @@
 
   async function renderLogin(root, title, subtitle) {
     var users = [], err = null;
-    try { users = await api("GET", "/auth/dev-users", undefined, { quiet: true }); } catch (e) { users = []; err = e.message; }
+    var needCode = false;
+    try { users = await api("GET", "/auth/dev-users", undefined, { quiet: true }); } catch (e) { users = []; err = e.message; needCode = e.status === 403; }
+    if (needCode) {
+      root.innerHTML = '<div class="login"><div class="card"><div class="brand" style="padding:0"><div class="brand-mark" style="color:#fff">M</div>' +
+        '<div><b>' + esc(title) + '</b><span class="muted">' + esc(subtitle) + '</span></div></div>' +
+        '<div class="note">This UAT site needs an access code. Ask the project team for it.</div>' +
+        '<form id="uat-f" class="stack"><label class="field"><span>Access code</span><input id="uat-c" type="password" autocomplete="off" required></label>' +
+        '<button class="btn primary" type="submit">Continue</button>' + (store("madhyast.uatcode") ? '<div class="note crit small">That code was not accepted.</div>' : "") + "</form></div></div>";
+      root.querySelector("#uat-f").onsubmit = function (ev) { ev.preventDefault(); store("madhyast.uatcode", root.querySelector("#uat-c").value.trim()); location.reload(); };
+      return;
+    }
     var roleText = { agronomist: "Agronomy lead", fpo_manager: "FPO / society manager", admin: "Administrator", rule_author: "Rule author", rule_approver: "Rule approver", analyst: "Analyst",
       field_officer: "Field officer (LRP)", data_manager: "Data manager", viewer: "Viewer" };
     root.innerHTML = '<div class="login"><div class="card"><div class="brand" style="padding:0"><div class="brand-mark" style="color:#fff">M</div>' +
