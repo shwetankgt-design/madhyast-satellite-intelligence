@@ -42,6 +42,20 @@ gcloud run jobs update msat-scheduler --project arecanutgt --region asia-south1 
 
 Schema changes: run `alembic upgrade head` as a one-off job with the same settings before updating the service.
 
+## Opening hours: 9:00 AM to 6:00 PM IST, every day
+
+| Time (IST) | Scheduler job | Action |
+|---|---|---|
+| 09:00 | `msat-db-start` | Database on (`activationPolicy ALWAYS`) |
+| 09:05 | `msat-site-open` | Site open to everyone (ingress all) |
+| 09:00 to 17:55 | `msat-scheduler-trigger`, `msat-worker-trigger` | Background work every 5 minutes |
+| 18:00 | `msat-site-close` | Site closed (ingress internal only; visitors get a Google 404 page) |
+| 18:05 | `msat-db-stop` | Database off (`activationPolicy NEVER`) |
+
+Work due outside hours (for example the 6-hourly image search) runs at the first tick after 9:00. To open outside
+hours, run `gcloud scheduler jobs run msat-db-start --location asia-south1 --project arecanutgt`, then the same for
+`msat-site-open`.
+
 ## Cost (approximate, asia-south1)
 
 Cloud SQL `db-g1-small` with 20 GB is the main fixed cost, roughly USD 30 to 40 a month. Cloud Run scales to zero;
