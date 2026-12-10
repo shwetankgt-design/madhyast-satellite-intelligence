@@ -10,3 +10,4 @@ __pycache__/
 !example.tfvars
 .localdb/
 uat/*.dump
+.DS_Store
