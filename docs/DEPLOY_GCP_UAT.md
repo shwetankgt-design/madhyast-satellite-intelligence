@@ -35,6 +35,8 @@ with `gcloud secrets versions add msat-uat-code --data-file=-` followed by a new
 ```bash
 TAG=asia-south1-docker.pkg.dev/arecanutgt/madhyast-sat/app:$(git rev-parse --short HEAD)
 gcloud builds submit --project arecanutgt --region asia-south1 --tag $TAG .
+# database migrations (one-off job running `alembic upgrade head`; database must be running)
+gcloud run jobs deploy msat-migrate --project arecanutgt --region asia-south1 --image $TAG --execute-now --wait
 gcloud run services update madhyast-sat --project arecanutgt --region asia-south1 --image $TAG
 gcloud run jobs update msat-worker --project arecanutgt --region asia-south1 --image $TAG
 gcloud run jobs update msat-scheduler --project arecanutgt --region asia-south1 --image $TAG
