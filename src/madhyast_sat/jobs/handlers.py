@@ -6,7 +6,8 @@ from datetime import date
 from sqlalchemy.orm import Session
 
 from .. import analytics
-from ..ingest.catalogue import ingest
+from ..errors import Conflict, Invalid
+from ..ingest import pulls
 from ..notify.dispatcher import dispatch
 from ..processing.pipeline import backfill_farm, process_scene
 from ..rules.runner import run_evaluation, run_expiry, too_old_for_live_run
@@ -18,7 +19,19 @@ def _d(v: str | None) -> date | None:
 
 
 def h_ingest(s: Session, p: dict) -> dict:
-    return ingest(s, p.get("collection", "sentinel-2-l2a"), _d(p.get("start")), _d(p.get("end")), p.get("region"))
+    """Scheduled search: opens a catch-up pull (from the watermark to today) unless one is already running."""
+    try:
+        pull = pulls.create_pull(s, collection=p.get("collection", "sentinel-2-l2a"), region_code=p.get("region"),
+                                 start=None, end=None, mode="incremental", trigger="schedule",
+                                 reason="scheduled catch-up")
+    except (Conflict, Invalid) as e:
+        return {"skipped": e.message}
+    return {"pull_id": pull.id, "chunks": pull.chunks_total, "start": pull.start_date.isoformat(),
+            "end": pull.end_date.isoformat()}
+
+
+def h_pull_chunk(s: Session, p: dict) -> dict:
+    return pulls.run_chunk(s, p)
 
 
 def h_process(s: Session, p: dict) -> dict:
@@ -61,6 +74,7 @@ def h_dispatch(s: Session, p: dict) -> dict:
 
 HANDLERS: dict[str, Callable[[Session, dict], dict]] = {
     "ingest_scenes": h_ingest,
+    "pull_chunk": h_pull_chunk,
     "process_scene": h_process,
     "backfill_farm": h_backfill,
     "fetch_weather": h_weather,

@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 
 from ... import audit
 from ...errors import Conflict, Invalid, NotFound
+from ...ingest import pulls as pull_svc
 from ...ingest.collections import PROFILES, data_bands, get_profile
 from ...jobs.queue import enqueue
-from ...models import AppUser, AuditLog, IndexDefinition, Job, Scene, Schedule
+from ...models import AppUser, AuditLog, DataPull, IndexDefinition, Job, Scene, Schedule
 from ...processing import expressions
 from ...rules.runner import LIVE_RUN_MAX_AGE_DAYS, too_old_for_live_run
 from ...security import Principal, get_session, permissions_for, require, require_screen, screens_for
@@ -50,10 +51,84 @@ def _job(session: Session, kind: str, payload: dict, dedupe: str | None, p: Prin
 @router.post("/pipeline/ingest", status_code=202)
 def ingest(body: schemas.IngestBody, session: Session = Depends(get_session),
            p: Principal = Depends(require("pipeline:run"))):
-    payload = {"collection": body.collection, "region": body.region, "start": body.start and body.start.isoformat(),
-               "end": body.end and body.end.isoformat()}
-    return _job(session, "ingest_scenes", payload,
-                f"ingest:{body.collection}:{body.region}:{body.start}:{body.end}", p)
+    """Kept for API clients: opens a pull (catch-up when no dates are given)."""
+    pull = pull_svc.create_pull(session, collection=body.collection, region_code=body.region, start=body.start,
+                                end=body.end, mode="range" if body.start and body.end else "incremental",
+                                trigger="api", reason="API request", actor_id=p.user_id, actor_label=p.label)
+    return {"pull_id": pull.id, "job_id": None, "kind": "data_pull"}
+
+
+# ---------------------------------------------------------------- data pulls
+
+PULL_GUARD = [Depends(require_screen("datapull", "pipeline"))]
+
+
+@router.post("/pulls/preview", dependencies=PULL_GUARD)
+def pull_preview(body: schemas.PullBody, session: Session = Depends(get_session),
+                 _: Principal = Depends(require("pipeline:run"))):
+    start, end = (pull_svc.catch_up_window(session, body.collection, body.region) if body.mode == "incremental"
+                  else (body.start, body.end))
+    return pull_svc.plan(session, body.collection, body.region, start, end, body.max_cloud)
+
+
+@router.post("/pulls", status_code=202, dependencies=PULL_GUARD)
+def pull_create(body: schemas.PullBody, session: Session = Depends(get_session),
+                p: Principal = Depends(require("pipeline:run"))):
+    if len(body.reason.strip()) < 5:
+        raise Invalid("give a reason for this pull (at least 5 characters); it is kept in the audit trail")
+    pull = pull_svc.create_pull(session, collection=body.collection, region_code=body.region, start=body.start,
+                                end=body.end, mode=body.mode, trigger="manual", reason=body.reason,
+                                actor_id=p.user_id, actor_label=p.label, max_cloud=body.max_cloud,
+                                auto_process=body.auto_process, evaluate_after=body.evaluate_after)
+    return pull_svc.serialize(pull)
+
+
+@router.get("/pulls", dependencies=PULL_GUARD)
+def pull_list(status: str | None = None, trigger: str | None = None, limit: int = Query(50, le=200),
+              session: Session = Depends(get_session), _: Principal = Depends(require("pipeline:run"))):
+    q = select(DataPull).order_by(DataPull.id.desc()).limit(limit)
+    if status:
+        q = q.where(DataPull.status == status)
+    if trigger:
+        q = q.where(DataPull.trigger == trigger)
+    return [pull_svc.serialize(x) for x in session.scalars(q)]
+
+
+@router.get("/pulls/freshness", dependencies=PULL_GUARD)
+def pull_freshness(session: Session = Depends(get_session), _: Principal = Depends(require("pipeline:run"))):
+    return {"sla": {"fresh_days": pull_svc.FRESH_DAYS, "aging_days": pull_svc.AGING_DAYS},
+            "items": pull_svc.freshness(session)}
+
+
+@router.get("/pulls/{pull_id}", dependencies=PULL_GUARD)
+def pull_detail(pull_id: int, session: Session = Depends(get_session),
+                _: Principal = Depends(require("pipeline:run"))):
+    pull = pull_svc._get(session, pull_id)
+    chunks = [{"job_id": j.id, "region": j.payload.get("region"), "start": j.payload.get("start"),
+               "end": j.payload.get("end"), "status": j.status, "attempts": j.attempts,
+               "found": (j.result or {}).get("found"), "new": (j.result or {}).get("new"),
+               "provider": (j.result or {}).get("provider"), "finished_at": j.finished_at,
+               "error": (j.last_error or "").split("\n")[0][:200] or None}
+              for j in session.scalars(select(Job).where(Job.pull_id == pull_id, Job.kind == pull_svc.CHUNK_KIND)
+                                       .order_by(Job.payload["region"].astext, Job.payload["start"].astext))]
+    scenes = [{"id": sc.id, "acquired_at": sc.acquired_at, "cloud_pct": sc.cloud_pct, "tile_id": sc.tile_id,
+               "status": sc.status, "status_reason": sc.status_reason, "farms_processed": sc.farms_processed}
+              for sc in session.scalars(select(Scene).where(Scene.pull_id == pull_id)
+                                        .order_by(Scene.acquired_at.desc()).limit(200))]
+    return pull_svc.serialize(pull, {"chunks": chunks, "scenes": scenes,
+                                     "progress": pull_svc.progress(session, pull_id)})
+
+
+@router.post("/pulls/{pull_id}/cancel", dependencies=PULL_GUARD)
+def pull_cancel(pull_id: int, session: Session = Depends(get_session),
+                p: Principal = Depends(require("pipeline:run"))):
+    return pull_svc.cancel(session, pull_id, p.user_id, p.label)
+
+
+@router.post("/pulls/{pull_id}/retry", dependencies=PULL_GUARD)
+def pull_retry(pull_id: int, session: Session = Depends(get_session),
+               p: Principal = Depends(require("pipeline:run"))):
+    return pull_svc.retry_failed(session, pull_id, p.user_id, p.label)
 
 
 @router.post("/pipeline/scenes/{scene_id}/process", status_code=202)
@@ -93,14 +168,11 @@ def data_status(session: Session = Depends(get_session), _: Principal = Depends(
                          func.count().filter(Scene.status == "processed"),
                          func.count().filter(Scene.status.in_(("skipped", "failed"))))
                   .group_by(month, Scene.collection).order_by(month.desc(), Scene.collection))]
-    pulls = [{"id": j.id, "status": j.status, "requested": j.payload, "created_at": j.created_at,
-              "finished_at": j.finished_at, "new_scenes": (j.result or {}).get("new"),
-              "regions": (j.result or {}).get("regions"), "error": (j.last_error or "")[:300] or None}
-             for j in session.scalars(select(Job).where(Job.kind == "ingest_scenes").order_by(Job.id.desc()).limit(25))]
+    pulls = [pull_svc.serialize(x) for x in session.scalars(select(DataPull).order_by(DataPull.id.desc()).limit(25))]
     queue = dict(session.execute(select(Job.status, func.count()).where(
         Job.kind == "process_scene", Job.status.in_(("queued", "running", "dead"))).group_by(Job.status)).all())
     # Live job view: what each pipeline stage is doing right now, and the latest job events.
-    kinds = ("ingest_scenes", "process_scene", "evaluate_rules", "backfill_farm", "fetch_weather")
+    kinds = ("pull_chunk", "process_scene", "evaluate_rules", "backfill_farm", "fetch_weather")
     hour_ago, day_ago = datetime.now(UTC) - timedelta(hours=1), datetime.now(UTC) - timedelta(days=1)
     stages = {k: {"queued": 0, "running": 0, "done_1h": 0, "failed_24h": 0} for k in kinds}
     for kind, st, n in session.execute(select(Job.kind, Job.status, func.count()).where(
@@ -118,8 +190,9 @@ def data_status(session: Session = Depends(get_session), _: Principal = Depends(
         stages[kind]["last"] = st
     recent = [{"id": j.id, "kind": j.kind, "status": j.status, "created_at": j.created_at, "started_at": j.locked_at,
                "finished_at": j.finished_at, "payload": j.payload,
-               "result": {k: v for k, v in (j.result or {}).items() if k in ("new", "farms", "usable", "obs_date",
-                                                                             "runs", "skipped")},
+               "pull_id": j.pull_id,
+               "result": {k: v for k, v in (j.result or {}).items() if k in ("new", "found", "farms", "usable",
+                                                                             "obs_date", "runs", "skipped")},
                "error": (j.last_error or "").split("\n")[0][:160] or None}
               for j in session.scalars(select(Job).where(Job.kind.in_(kinds))
                                        .order_by(func.coalesce(Job.finished_at, Job.locked_at, Job.created_at).desc())

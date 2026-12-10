@@ -79,14 +79,17 @@ def import_farms(path: Path = typer.Argument(..., exists=True, help="GeoJSON Fea
 
 @app.command()
 def ingest(collection: str = "sentinel-2-l2a", start: str | None = None, end: str | None = None,
-           region: str | None = typer.Option(None, help="One region code; default every enabled region")):
-    """Search providers and register new scenes (queues processing jobs)."""
-    from .ingest.catalogue import ingest as run
+           region: str | None = typer.Option(None, help="One region code; default every enabled region"),
+           reason: str = typer.Option("CLI request", help="Kept in the audit trail")):
+    """Open a data pull (catch-up from the watermark when no dates are given). A worker runs its search parts."""
+    from .ingest.pulls import create_pull, serialize
 
     with session_scope() as s:
-        res = run(s, collection, date.fromisoformat(start) if start else None,
-                  date.fromisoformat(end) if end else None, region)
-    typer.echo(json.dumps(res))
+        pull = create_pull(s, collection=collection, region_code=region,
+                           start=date.fromisoformat(start) if start else None,
+                           end=date.fromisoformat(end) if end else None,
+                           mode="range" if start and end else "incremental", trigger="api", reason=reason)
+        typer.echo(json.dumps(serialize(pull), default=str))
 
 
 @app.command()

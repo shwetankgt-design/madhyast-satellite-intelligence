@@ -429,34 +429,42 @@
     function iso(d) { return d.toISOString().slice(0, 10); }
     var today = new Date();
     v.innerHTML = head("Monitor · imagery pipeline · admin", "Pull satellite data",
-      "Fetch images for any date range, process them into farm values, and see what has already been fetched and processed. The scheduler also does this by itself every 6 hours.",
+      "Plan, start and track imagery pulls. Each pull is recorded with who asked and why, split into small parts that retry on their own, and traced through to the images and farm values it produced. The scheduler runs a catch-up pull every 6 hours.",
       ["FR-SAT-01", "FR-SAT-02"], '<button class="btn sm" id="dp-refresh">Refresh</button>') +
-      '<div class="card"><div class="card-head"><div><h2>1. Pull images</h2><p>Searches the public archives (no login needed) and queues processing for every new image found. Images already fetched are never fetched twice.</p></div></div>' +
+      '<div class="card"><div class="card-head"><div><h2>Data freshness</h2><p>How far each satellite archive has been searched for each region, with no gaps. Target: searched up to the last 7 days.</p></div></div><div id="dp-fresh"></div></div>' +
+      '<div class="card"><div class="card-head"><div><h2>1. Plan a pull</h2><p>Choose what to fetch, check the plan, then start it. Large windows are split into 15-day parts that run and retry on their own. Images already held are never fetched twice.</p></div></div>' +
+      '<div class="chips" id="dp-mode" style="margin-bottom:10px"><button class="chip on" data-m="incremental">Catch up since last search</button><button class="chip" data-m="range">Choose dates</button></div>' +
       '<div class="grid g4"><label class="field"><span>Satellite</span><select id="dp-col"><option value="sentinel-2-l2a">' + COL["sentinel-2-l2a"] + '</option><option value="sentinel-1-rtc">' + COL["sentinel-1-rtc"] + "</option></select></label>" +
       '<label class="field"><span>Region</span><select id="dp-reg"><option value="">All enabled regions</option>' + regs.map(function (r) { return '<option value="' + esc(r.code) + '">' + esc(r.name) + "</option>"; }).join("") + "</select></label>" +
-      '<label class="field"><span>From</span><input type="date" id="dp-s" value="' + iso(new Date(today - 10 * 864e5)) + '"></label>' +
-      '<label class="field"><span>To</span><input type="date" id="dp-e" value="' + iso(today) + '"></label></div>' +
-      '<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><span class="small muted">Quick range:</span>' +
-      '<button class="btn sm" data-days="10">Last 10 days</button><button class="btn sm" data-days="30">Last 30 days</button><button class="btn sm" data-days="90">Last 90 days</button><button class="btn sm" data-days="365">Last year</button>' +
-      '<span style="flex:1"></span><button class="btn primary" id="dp-pull">Pull satellite data</button></div>' +
-      '<div class="small muted" id="dp-msg" style="margin-top:8px"></div></div>' +
+      '<label class="field dp-range" hidden><span>From</span><input type="date" id="dp-s" value="' + iso(new Date(today - 30 * 864e5)) + '"></label>' +
+      '<label class="field dp-range" hidden><span>To</span><input type="date" id="dp-e" max="' + iso(today) + '" value="' + iso(today) + '"></label></div>' +
+      '<div class="row dp-range" hidden style="margin-top:8px;flex-wrap:wrap;gap:8px"><span class="small muted">Quick range:</span>' +
+      '<button class="btn sm" data-days="30">Last 30 days</button><button class="btn sm" data-days="90">Last 90 days</button><button class="btn sm" data-days="180">Last 6 months</button><button class="btn sm" data-days="365">Last year</button></div>' +
+      '<details style="margin-top:10px"><summary class="small">Advanced options</summary><div class="grid g3" style="margin-top:8px">' +
+      '<label class="field"><span>Cloud limit % (blank = region setting)</span><input type="number" id="dp-cloud" min="0" max="100" placeholder="e.g. 60"></label>' +
+      '<label class="row small"><input type="checkbox" id="dp-auto" checked style="width:auto;min-height:0"> Process new images automatically</label>' +
+      '<label class="row small"><input type="checkbox" id="dp-evalafter" checked style="width:auto;min-height:0"> Run rules when the pull finishes (last 30 days only)</label></div></details>' +
+      '<label class="field" style="margin-top:10px"><span>Reason (kept in the audit trail)</span><input id="dp-reason" maxlength="500" placeholder="e.g. Re-fetch after heavy rain in Sagar"></label>' +
+      '<div class="row" style="margin-top:10px;gap:8px"><span style="flex:1"></span><button class="btn" id="dp-preview">Check plan</button><button class="btn primary" id="dp-pull" disabled>Start pull</button></div>' +
+      '<div id="dp-plan" style="margin-top:10px"></div><div class="small muted" id="dp-msg" style="margin-top:8px"></div></div>' +
+      '<div class="card"><div class="card-head"><div><h2>2. Pulls</h2><p>Every pull, by a person or the scheduler: who asked, why, and how far it has got. Open one to see each part and the images it found.</p></div>' +
+      '<div class="right"><select id="dp-filter" class="sm"><option value="">All</option><option value="active">Active</option><option value="partial">Needs attention</option><option value="manual">By hand</option><option value="schedule">By schedule</option></select></div></div><div id="dp-pulls"></div></div>' +
       '<div class="card"><div class="card-head"><div><h2>Live: how the data is being fetched</h2><p>Each box is one stage of the pipeline. A moving line means work is flowing into that stage right now.</p></div><div class="right small muted" id="dp-live-at"></div></div>' +
       '<div id="dp-flow" style="overflow-x:auto"></div><h3 style="margin:14px 0 6px;font-size:13px">Latest job events</h3><div id="dp-feed"></div></div>' +
-      '<div class="card"><div class="card-head"><div><h2>2. Process and evaluate</h2><p>Processing turns each fetched image into per-farm values and 10 m grids. Rules then run on recent images only (last 30 days).</p></div></div>' +
+      '<div class="card"><div class="card-head"><div><h2>3. Process and evaluate</h2><p>Processing turns each fetched image into per-farm values and 10 m grids. Rules then run on recent images only (last 30 days).</p></div></div>' +
       '<div id="dp-kpis"></div><div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="dp-proc">Process pending images</button><button class="btn" id="dp-eval">Run rules now</button><button class="btn" id="dp-base">Rebuild own-normal baselines</button><button class="btn" id="dp-wx">Fetch weather</button></div></div>' +
       '<div class="card"><div class="card-head"><div><h2>What has been fetched</h2><p>By satellite: first and latest image date, when data was last fetched, and how many images are processed.</p></div></div><div id="dp-col-t"></div></div>' +
-      '<div class="grid g2"><div class="card"><div class="card-head"><div><h2>Coverage by month</h2><p>Images fetched and processed for each month.</p></div></div><div id="dp-month"></div></div>' +
-      '<div class="card"><div class="card-head"><div><h2>Previous pulls</h2><p>Every search run, by schedule or by hand.</p></div></div><div id="dp-pulls"></div></div></div>';
+      '<div class="card"><div class="card-head"><div><h2>Coverage by month</h2><p>Images fetched and processed for each month.</p></div></div><div id="dp-month"></div></div>';
 
     function msg(t, bad) { var e = document.getElementById("dp-msg"); if (e) { e.textContent = t; e.className = "small " + (bad ? "crit" : "muted"); } }
     function bar(n, tot) { var pc = tot ? Math.round(100 * n / tot) : 0; return '<div style="display:flex;align-items:center;gap:6px"><div style="flex:1;height:6px;background:var(--line);border-radius:3px;min-width:60px"><div style="width:' + pc + '%;height:6px;background:var(--good);border-radius:3px"></div></div><span class="small">' + pc + "%</span></div>"; }
 
     var STAGE = [
-      { k: "ingest_scenes", name: "Search archives", line: "public archives, no login" },
+      { k: "pull_chunk", name: "Search archives", line: "public archives, no login" },
       { k: "process_scene", name: "Process images", line: "cloud mask, farm values, 10 m grids" },
       { k: "evaluate_rules", name: "Run rules", line: "recent images, live rule set" },
     ];
-    var KIND = { ingest_scenes: "Search", process_scene: "Process image", evaluate_rules: "Rules", backfill_farm: "Backfill farm", fetch_weather: "Weather" };
+    var KIND = { pull_chunk: "Search", ingest_scenes: "Search", process_scene: "Process image", evaluate_rules: "Rules", backfill_farm: "Backfill farm", fetch_weather: "Weather" };
     function stageState(j) { return j.running ? "running" : j.queued ? "waiting" : j.last === "dead" ? "failed" : "idle"; }
     function drawFlow(d) {
       var st = d.stages, W = 176, H = 92, y = 40, xs = [16, 248, 480], end = 712;
@@ -492,6 +500,7 @@
     function eventText(j) {
       var r = j.result || {}, p = j.payload || {};
       if (j.error) return j.error;
+      if (j.kind === "pull_chunk") return "Pull #" + j.pull_id + " · " + (p.region || "") + " " + p.start + " to " + p.end + (r.found != null ? ": " + r.found + " found, " + r.new + " new" : "") + (r.skipped ? ": " + r.skipped : "");
       if (j.kind === "ingest_scenes") return (p.collection === "sentinel-1-rtc" ? "Sentinel-1" : "Sentinel-2") + (p.start ? " " + p.start + " to " + (p.end || "today") : " last 10 days") + (r.new != null ? ": " + r.new + " new images" : "");
       if (j.kind === "process_scene") return "Image #" + (p.scene_id || "") + (r.obs_date ? " of " + r.obs_date : "") + (r.farms != null ? ": " + r.farms + " farms, " + (r.usable || 0) + " usable" : "");
       if (j.kind === "evaluate_rules") return r.skipped ? "skipped: " + r.skipped : "As of " + (p.as_of || "today") + (r.runs ? ": " + r.runs.reduce(function (a, x) { return a + (x.farms || 0); }, 0) + " farms checked" : "");
@@ -505,6 +514,102 @@
         { h: "Status", v: function (j) { return sp(j.status === "dead" ? "failed" : j.status); } },
         { h: "Took", num: true, v: function (j) { return j.finished_at && j.started_at ? Math.max(1, Math.round((Date.parse(j.finished_at) - Date.parse(j.started_at)) / 1000)) + " s" : (j.status === "running" ? "…" : "—"); } },
         { h: "What happened", v: function (j) { return '<span class="small">' + esc(eventText(j)) + "</span>"; } }], d.recent);
+    }
+
+    var MODE = "incremental", planned = null, FILTER = "";
+    var TRIG = { manual: "By hand", schedule: "Schedule", api: "API" };
+    var REGNAME = {}; regs.forEach(function (r) { REGNAME[r.code] = r.name; });
+    function sat(c) { return c === "sentinel-1-rtc" ? "Sentinel-1" : "Sentinel-2"; }
+    function pullStatus(p) { return sp(p.status === "partial" ? "partial" : p.status); }
+    function drawFresh(f) {
+      document.getElementById("dp-fresh").innerHTML = table([
+        { h: "Region", v: function (x) { return esc(x.region_name); } },
+        { h: "Satellite", v: function (x) { return esc(sat(x.collection)); } },
+        { h: "Farms", num: true, v: function (x) { return fn(x.farms); } },
+        { h: "Searched up to", v: function (x) { return x.covered_through ? fd(x.covered_through) : "Never"; } },
+        { h: "Behind by", num: true, v: function (x) { return x.lag_days == null ? "—" : x.lag_days + " d"; } },
+        { h: "Newest image", v: function (x) { return fd(x.latest_image_at); } },
+        { h: "State", v: function (x) { return sp({ fresh: "fresh", aging: "aging", stale: "stale", never: "never", no_farms: "no_farms" }[x.state]); } },
+        { h: "", v: function (x) { return x.farms && x.state !== "fresh" ? '<button class="btn sm" data-catch="' + esc(x.region) + '" data-col="' + esc(x.collection) + '">Catch up</button>' : ""; } }], f.items);
+      document.querySelectorAll("[data-catch]").forEach(function (b) { b.onclick = function () {
+        setMode("incremental"); document.getElementById("dp-reg").value = b.dataset.catch; document.getElementById("dp-col").value = b.dataset.col;
+        document.getElementById("dp-reason").value = "Catch up: data behind target"; document.getElementById("dp-reason").focus(); preview(); }; });
+    }
+    function drawPulls(list) {
+      var rows = list.filter(function (p) {
+        if (!FILTER) return true;
+        if (FILTER === "active") return ["queued", "searching", "processing"].indexOf(p.status) >= 0;
+        if (FILTER === "partial") return p.status === "partial" || p.status === "failed";
+        return p.trigger === FILTER; });
+      document.getElementById("dp-pulls").innerHTML = table([
+        { h: "#", num: true, v: function (p) { return p.id; } },
+        { h: "Started", v: function (p) { return ft(p.created_at) + '<div class="small muted">' + esc(TRIG[p.trigger] || p.trigger) + " · " + esc(p.requested_by) + "</div>"; } },
+        { h: "What", v: function (p) { return esc(sat(p.collection) + " · " + (p.region ? REGNAME[p.region] || p.region : "All regions")) + '<div class="small muted">' + fd(p.start) + " to " + fd(p.end) + (p.mode === "incremental" ? " · catch-up" : "") + "</div>"; } },
+        { h: "Why", v: function (p) { return '<span class="small">' + esc(p.reason || "—") + "</span>"; } },
+        { h: "Status", v: pullStatus },
+        { h: "Search", v: function (p) { return bar(p.chunks_done, p.chunks_total) + '<div class="small muted">' + p.chunks_done + "/" + p.chunks_total + " parts" + (p.chunks_failed ? ' · <span class="crit">' + p.chunks_failed + " failed</span>" : "") + "</div>"; } },
+        { h: "Images", v: function (p) { return fn(p.found) + " found · " + fn(p.new) + " new" + '<div class="small muted">' + (p.options.auto_process === false ? "manual processing" : fn(p.process_done) + "/" + fn(p.process_total) + " processed" + (p.process_failed ? ' · <span class="crit">' + p.process_failed + " failed</span>" : "")) + "</div>"; } },
+        { h: "", v: function (p) { return '<button class="btn sm" data-open="' + p.id + '">Open</button>' +
+            (["queued", "searching", "processing"].indexOf(p.status) >= 0 ? ' <button class="btn sm" data-cancel="' + p.id + '">Cancel</button>' : "") +
+            (p.status === "partial" || p.status === "failed" ? ' <button class="btn sm" data-retry="' + p.id + '">Retry failed</button>' : ""); } }], rows);
+      document.querySelectorAll("[data-open]").forEach(function (b) { b.onclick = function () { openPull(b.dataset.open); }; });
+      document.querySelectorAll("[data-cancel]").forEach(function (b) { b.onclick = function () { confirmAct("Cancel pull #" + b.dataset.cancel + "?", "Waiting parts are cancelled. Parts already running finish, and images they find are kept.", "Cancel pull", "/pulls/" + b.dataset.cancel + "/cancel"); }; });
+      document.querySelectorAll("[data-retry]").forEach(function (b) { b.onclick = async function () { try { var r = await api("POST", "/pulls/" + b.dataset.retry + "/retry"); M.toast(r.jobs_requeued + " failed parts queued again"); load(); } catch (x) { M.toast(x.message); } }; });
+    }
+    function confirmAct(title, text, label, path) {
+      M.modal("<h2>" + esc(title) + '</h2><p class="small">' + esc(text) + '</p><div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-close>Keep it</button><button class="btn danger" id="ca-go">' + esc(label) + "</button></div>",
+        function (m, close) { m.querySelector("#ca-go").onclick = async function () { try { await api("POST", path); M.toast("Done"); close(); load(); } catch (x) { M.toast(x.message); } }; });
+    }
+    async function openPull(id) {
+      var p = await api("GET", "/pulls/" + id), d = p.detail;
+      M.modal("<h2>Pull #" + p.id + " · " + esc(sat(p.collection)) + "</h2>" +
+        '<p class="small muted" style="margin:0 0 8px">' + fd(p.start) + " to " + fd(p.end) + " · " + esc(p.region ? REGNAME[p.region] || p.region : "All regions") + " · " + esc(TRIG[p.trigger] || p.trigger) + " by " + esc(p.requested_by) + " · " + ft(p.created_at) + "</p>" +
+        '<p class="small" style="margin:0 0 8px"><b>Why:</b> ' + esc(p.reason || "—") + " &nbsp; <b>Status:</b> " + pullStatus(p) + " &nbsp; <b>Archives used:</b> " + esc((p.providers || []).join(", ") || "—") + "</p>" +
+        (p.skipped_regions.length ? '<p class="note warn small">Skipped (no monitored farms): ' + esc(p.skipped_regions.join(", ")) + "</p>" : "") +
+        "<h3 style=\"font-size:13px;margin:12px 0 6px\">Search parts</h3>" + table([
+          { h: "Region", v: function (c) { return esc(REGNAME[c.region] || c.region); } },
+          { h: "Window", v: function (c) { return fd(c.start) + " – " + fd(c.end); } },
+          { h: "Status", v: function (c) { return sp(c.status === "dead" ? "failed" : c.status); } },
+          { h: "Tries", num: true, v: function (c) { return c.attempts; } },
+          { h: "Found", num: true, v: function (c) { return c.found == null ? "—" : fn(c.found); } },
+          { h: "New", num: true, v: function (c) { return c.new == null ? "—" : fn(c.new); } },
+          { h: "Note", v: function (c) { return '<span class="small">' + esc(c.error || c.provider || "") + "</span>"; } }], d.chunks) +
+        "<h3 style=\"font-size:13px;margin:12px 0 6px\">Images this pull brought in (" + d.scenes.length + ")</h3>" + table([
+          { h: "Taken", v: function (s) { return fd(s.acquired_at); } },
+          { h: "Tile", v: function (s) { return esc(s.tile_id || "—"); } },
+          { h: "Cloud", num: true, v: function (s) { return s.cloud_pct == null ? "—" : Math.round(s.cloud_pct) + "%"; } },
+          { h: "Status", v: function (s) { return sp(s.status); } },
+          { h: "Farms", num: true, v: function (s) { return fn(s.farms_processed); } },
+          { h: "Note", v: function (s) { return '<span class="small">' + esc(s.status_reason || "") + "</span>"; } }], d.scenes) +
+        '<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-close>Close</button></div>');
+    }
+    function setMode(m) {
+      MODE = m; planned = null; document.getElementById("dp-pull").disabled = true; document.getElementById("dp-plan").innerHTML = "";
+      document.querySelectorAll("#dp-mode .chip").forEach(function (c) { c.classList.toggle("on", c.dataset.m === m); });
+      document.querySelectorAll(".dp-range").forEach(function (e) { e.hidden = m !== "range"; });
+    }
+    function body() {
+      var c = document.getElementById("dp-cloud").value;
+      return { mode: MODE, collection: document.getElementById("dp-col").value, region: document.getElementById("dp-reg").value || null,
+        start: MODE === "range" ? document.getElementById("dp-s").value : null, end: MODE === "range" ? document.getElementById("dp-e").value : null,
+        max_cloud: c === "" ? null : Number(c), auto_process: document.getElementById("dp-auto").checked,
+        evaluate_after: document.getElementById("dp-evalafter").checked, reason: document.getElementById("dp-reason").value };
+    }
+    async function preview() {
+      var b = body();
+      if (MODE === "range" && (!b.start || !b.end || b.start > b.end)) { msg("Choose a start date that is not after the end date.", true); return; }
+      try {
+        var p = await api("POST", "/pulls/preview", b); planned = p;
+        document.getElementById("dp-plan").innerHTML = '<div class="card" style="background:var(--surface-2,var(--bg));margin:0">' +
+          '<div class="grid g4">' + kpi("Window", fd(p.start) + " – " + fd(p.end), "", p.days + " days") + kpi("Search parts", fn(p.chunks), "", "15-day parts × regions") +
+          kpi("Images already held", fn(p.images_held), "", "kept, not fetched again") + kpi("Rules after", p.rules_will_run ? "Yes" : "No", "", p.rules_will_run ? "recent window" : "history: store only") + "</div>" +
+          table([{ h: "Region", v: function (r) { return esc(r.name); } }, { h: "Farms", num: true, v: function (r) { return fn(r.farms); } },
+            { h: "Cloud limit", num: true, v: function (r) { return r.max_cloud_pct + "%"; } }, { h: "Searched up to", v: function (r) { return r.covered_through ? fd(r.covered_through) : "Never"; } },
+            { h: "Held in window", num: true, v: function (r) { return fn(r.images_held); } }, { h: "", v: function (r) { return r.searched ? "" : pill("skipped", ""); } }], p.regions) +
+          (p.warnings.length ? '<ul class="note warn small" style="margin:8px 0 0;padding-left:28px">' + p.warnings.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : "") + "</div>";
+        document.getElementById("dp-pull").disabled = !p.chunks || !!p.blocked_by;
+        msg(p.blocked_by ? "Blocked: pull #" + p.blocked_by + " covers part of this window and is still running." : p.chunks ? "Plan ready. Add a reason, then start." : "Nothing to search.", !!p.blocked_by || !p.chunks);
+      } catch (x) { planned = null; document.getElementById("dp-pull").disabled = true; msg(x.message, true); }
     }
 
     async function load() {
@@ -530,25 +635,27 @@
         { h: "Fetched", num: true, v: function (m) { return fn(m.scenes); } }, { h: "Processed", num: true, v: function (m) { return fn(m.processed); } },
         { h: "Skipped", num: true, v: function (m) { return fn(m.skipped); } },
         { h: "Waiting", num: true, v: function (m) { return m.pending ? pill(fn(m.pending), "warn") : "0"; } }], d.by_month);
-      document.getElementById("dp-pulls").innerHTML = table([
-        { h: "When", v: function (p) { return ft(p.created_at); } },
-        { h: "Asked for", v: function (p) { var r = p.requested || {}; return esc((r.collection === "sentinel-1-rtc" ? "Sentinel-1" : "Sentinel-2") + (r.start ? " · " + r.start + " to " + (r.end || "today") : " · last 10 days") + (r.region ? " · " + r.region : "")); } },
-        { h: "Status", v: function (p) { return sp(p.status); } },
-        { h: "New images", num: true, v: function (p) { return p.new_scenes == null ? "—" : fn(p.new_scenes); } },
-        { h: "Note", v: function (p) { return '<span class="small">' + esc(p.error ? p.error.split("\n")[0] : (p.new_scenes === 0 ? "nothing new" : "")) + "</span>"; } }], d.pulls);
+      drawPulls(d.pulls);
+      drawFresh(await api("GET", "/pulls/freshness", undefined, { quiet: true }));
       clearTimeout(timer);
       if (alive) timer = setTimeout(load, busy ? 3000 : 15000);  // live: every 3 s while work is flowing
     }
     function on(id, f) { var e = document.getElementById(id); if (e) e.onclick = f; }
     on("dp-refresh", load);
     document.querySelectorAll("[data-days]").forEach(function (b) { b.onclick = function () {
-      document.getElementById("dp-s").value = iso(new Date(Date.now() - Number(b.dataset.days) * 864e5)); document.getElementById("dp-e").value = iso(new Date()); }; });
+      document.getElementById("dp-s").value = iso(new Date(Date.now() - Number(b.dataset.days) * 864e5)); document.getElementById("dp-e").value = iso(new Date()); planned = null; document.getElementById("dp-pull").disabled = true; }; });
+    document.querySelectorAll("#dp-mode .chip").forEach(function (c) { c.onclick = function () { setMode(c.dataset.m); }; });
+    ["dp-col", "dp-reg", "dp-s", "dp-e", "dp-cloud"].forEach(function (id) { document.getElementById(id).addEventListener("change", function () { planned = null; document.getElementById("dp-pull").disabled = true; }); });
+    document.getElementById("dp-filter").onchange = function (e) { FILTER = e.target.value; load(); };
+    on("dp-preview", preview);
     on("dp-pull", async function () {
-      var s = document.getElementById("dp-s").value, e = document.getElementById("dp-e").value;
-      if (!s || !e || s > e) { msg("Choose a start date that is not after the end date.", true); return; }
+      var b = body();
+      if (!planned) { msg("Check the plan first.", true); return; }
+      if (b.reason.trim().length < 5) { msg("Add a reason (at least 5 characters). It is kept in the audit trail.", true); document.getElementById("dp-reason").focus(); return; }
       try {
-        await api("POST", "/pipeline/ingest", { collection: document.getElementById("dp-col").value, region: document.getElementById("dp-reg").value || null, start: s, end: e });
-        msg("Search queued for " + s + " to " + e + ". New images are processed automatically; watch the status above."); M.toast("Satellite pull queued"); load();
+        var p = await api("POST", "/pulls", b);
+        msg("Pull #" + p.id + " started: " + p.chunks_total + " parts. Progress shows under Pulls."); M.toast("Pull #" + p.id + " started");
+        setMode(MODE); document.getElementById("dp-reason").value = ""; load();
       } catch (x) { msg(x.message, true); }
     });
     on("dp-proc", async function () { try { var r = await api("POST", "/pipeline/process-pending"); M.toast(r.queued + " images queued for processing"); load(); } catch (x) { msg(x.message, true); } });

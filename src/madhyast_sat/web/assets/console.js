@@ -47,7 +47,7 @@
     rejected: "", cleared: "good", expired: "", draft: "", live: "good", retired: "", Healthy: "good", Monitor: "warn",
     Act: "crit", None: "", usable: "good", partial: "warn", cloudy: "",
     queued: "info", running: "warn", succeeded: "good", failed: "crit", dead: "crit", processed: "good", skipped: "",
-    discovered: "info", processing: "warn", valid: "good", rejected_b: "crit", missing: "", polygon: "good", pin: "info", none: "" };
+    discovered: "info", processing: "warn", searching: "warn", completed: "good", cancelled: "", fresh: "good", aging: "warn", stale: "crit", never: "crit", no_farms: "", valid: "good", rejected_b: "crit", missing: "", polygon: "good", pin: "info", none: "" };
   function statusPill(s) { return pill(String(s).replace(/_/g, " "), STATUS_KIND[s] || ""); }
   function prioPill(p) { return pill(p, { high: "crit", medium: "warn", low: "" }[p]); }
   function tierPill(t) { return pill({ polygon: "Walked boundary", pin: "GPS pin", none: "Not monitored" }[t] || t, STATUS_KIND[t]); }

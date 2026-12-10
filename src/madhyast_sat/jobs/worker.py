@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import new_session
 from ..logging import log
-from ..models import Schedule
+from ..models import PULL_ACTIVE, DataPull, Schedule
 from .handlers import HANDLERS
 from .queue import claim, complete, enqueue, fail, reclaim_stale
 
@@ -38,6 +38,8 @@ def run_worker(drain: bool = False, kinds: list[str] | None = None, max_jobs: in
         while not _stop and (max_jobs is None or done < max_jobs):
             if time.monotonic() - last_reclaim > RECLAIM_EVERY_S:  # also catches jobs of workers that died later
                 reclaim_stale(session)
+                for pid in session.scalars(select(DataPull.id).where(DataPull.status.in_(PULL_ACTIVE))).all():
+                    _refresh_pull(pid)  # a reclaimed job may have been the pull's last one
                 last_reclaim = time.monotonic()
             job = claim(session, worker_id, kinds)
             if job is None:
@@ -59,10 +61,27 @@ def run_worker(drain: bool = False, kinds: list[str] | None = None, max_jobs: in
                 log.error("job failed", job_id=job.id, kind=job.kind, error=str(e), status=job.status)
             finally:
                 work.close()
+            if job.pull_id:
+                _refresh_pull(job.pull_id)
             done += 1
     finally:
         session.close()
     return done
+
+
+def _refresh_pull(pull_id: int) -> None:
+    """Roll the pull's status and counts forward. Never let bookkeeping take the worker down."""
+    from ..ingest.pulls import refresh
+
+    s = new_session()
+    try:
+        refresh(s, pull_id)
+        s.commit()
+    except Exception as e:  # noqa: BLE001
+        s.rollback()
+        log.error("pull refresh failed", pull_id=pull_id, error=str(e))
+    finally:
+        s.close()
 
 
 def scheduler_tick(session: Session, now: datetime | None = None) -> list[str]:

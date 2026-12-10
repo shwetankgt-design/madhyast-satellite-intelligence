@@ -692,3 +692,133 @@ def test_uat_access_code_guards_test_sign_in(db, world, monkeypatch):
     assert c.post("/v1/auth/dev-login", json={"subject": "lrp-sagar"}).status_code == 403
     assert c.get("/v1/auth/dev-users", headers={"X-UAT-Code": "wrong"}).status_code == 403
     assert c.get("/v1/auth/dev-users", headers={"X-UAT-Code": "open-sesame"}).status_code == 200
+
+
+# ---------------------------------------------------------------- data pulls
+
+def _fake_search(calls):
+    """Stands in for the archive search: one new scene per chunk, linked to the pull."""
+    def fake(session, profile, collection, area, start, end, max_cloud, *, pull_id=None, auto_process=True):
+        calls.append((start, end, max_cloud, auto_process))
+        sc = Scene(provider="test", collection=collection, item_id=f"P{pull_id}-{start}", pull_id=pull_id,
+                   acquired_at=datetime.combine(end, datetime.min.time(), UTC),
+                   footprint="SRID=4326;POLYGON((74 13,76 13,76 15,74 15,74 13))", assets={})
+        session.add(sc)
+        session.flush()
+        return {"provider": "test", "found": 2, "new": 1, "failed_providers": [],
+                "latest_image_at": sc.acquired_at.isoformat()}
+    return fake
+
+
+def test_pull_plan_chunks_and_guards(db, world):
+    from madhyast_sat.ingest import pulls
+
+    assert pulls.windows(date(2026, 1, 1), date(2026, 1, 31)) == [
+        (date(2026, 1, 1), date(2026, 1, 15)), (date(2026, 1, 16), date(2026, 1, 30)),
+        (date(2026, 1, 31), date(2026, 1, 31))]
+    p = pulls.plan(db, "sentinel-2-l2a", None, date(2026, 7, 1), date(2026, 7, 20))
+    shiv = next(r for r in p["regions"] if r["code"] == "shivamogga")
+    assert shiv["farms"] == 3 and shiv["images_held"] == 2 and p["chunks"] == 2
+    with pytest.raises(Invalid):
+        pulls.plan(db, "sentinel-2-l2a", None, date(2024, 1, 1), date(2026, 1, 1))  # over 400 days
+    with pytest.raises(Invalid):
+        pulls.plan(db, "sentinel-2-l2a", None, date.today(), date.today() + timedelta(days=3))
+
+
+def test_pull_lifecycle_watermark_cancel_and_retry(db, world, monkeypatch):
+    from madhyast_sat.ingest import catalogue, pulls
+    from madhyast_sat.jobs.worker import run_worker
+    from madhyast_sat.models import DataPull, IngestWatermark
+
+    calls = []
+    monkeypatch.setattr(catalogue, "_ingest_area", _fake_search(calls))
+    end = date.today() - timedelta(days=1)
+    pull = pulls.create_pull(db, collection="sentinel-2-l2a", region_code="shivamogga", start=end - timedelta(days=20),
+                             end=end, mode="range", trigger="manual", reason="test backfill", max_cloud=40,
+                             auto_process=False)
+    db.commit()
+    assert pull.chunks_total == 2 and pull.status == "queued"
+    with pytest.raises(Conflict):  # overlapping window while the first is active
+        pulls.create_pull(db, collection="sentinel-2-l2a", region_code=None, start=end, end=end, mode="range",
+                          trigger="manual", reason="dup")
+    db.rollback()
+    assert run_worker(drain=True, kinds=["pull_chunk"]) == 2
+    db.expire_all()
+    pull = db.get(DataPull, pull.id)
+    assert pull.status == "completed" and pull.summary["new"] == 2 and pull.summary["found"] == 4
+    assert {c[2] for c in calls} == {40} and not any(c[3] for c in calls)  # cloud override, no auto process
+    assert db.scalar(select(Job).where(Job.kind == "evaluate_rules", Job.pull_id == pull.id)) is not None
+    mark = db.get(IngestWatermark, ("sentinel-2-l2a", "shivamogga"))
+    assert mark.covered_through == end and mark.last_pull_id == pull.id
+    # catch-up starts from the watermark, minus the late-arrival overlap
+    assert pulls.catch_up_window(db, "sentinel-2-l2a", "shivamogga")[0] == end - timedelta(days=pulls.LATE_ARRIVAL_DAYS)
+    fresh = {(f["collection"], f["region"]): f for f in pulls.freshness(db)}
+    assert fresh[("sentinel-2-l2a", "shivamogga")]["state"] == "fresh"
+
+    # cancel: queued chunks are cancelled, nothing more runs
+    p2 = pulls.create_pull(db, collection="sentinel-1-rtc", region_code=None, start=end - timedelta(days=40), end=end,
+                           mode="range", trigger="manual", reason="radar check") if "sentinel-1-rtc" in \
+        db.get(catalogue.Region, "shivamogga").collections else None
+    if p2:
+        db.commit()
+        assert pulls.cancel(db, p2.id, None, "t")["jobs_cancelled"] == p2.chunks_total
+        db.commit()
+        assert run_worker(drain=True, kinds=["pull_chunk"]) == 0
+
+    # a failed chunk makes the pull partial; retry re-queues only the failed chunk
+    p3 = pulls.create_pull(db, collection="sentinel-2-l2a", region_code="shivamogga", start=end - timedelta(days=60),
+                           end=end - timedelta(days=31), mode="range", trigger="manual", reason="older window",
+                           auto_process=False)
+    db.commit()
+    first = db.scalars(select(Job).where(Job.pull_id == p3.id).order_by(Job.id)).first()
+    first.max_attempts = 1
+    db.commit()
+    good = _fake_search(calls)
+
+    def flaky(session, *a, **k):
+        if a[3] == date.fromisoformat(first.payload["start"]):
+            raise RuntimeError("archive timeout")
+        return good(session, *a, **k)
+    monkeypatch.setattr(catalogue, "_ingest_area", flaky)
+    run_worker(drain=True, kinds=["pull_chunk"])
+    db.expire_all()
+    assert db.get(DataPull, p3.id).status == "partial"
+    monkeypatch.setattr(catalogue, "_ingest_area", good)
+    assert pulls.retry_failed(db, p3.id, None, "t")["jobs_requeued"] == 1
+    db.commit()
+    assert run_worker(drain=True, kinds=["pull_chunk"]) == 1
+    db.expire_all()
+    assert db.get(DataPull, p3.id).status == "completed"
+
+
+def test_pull_api_needs_reason_and_scheduler_opens_catch_up(db, world, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from madhyast_sat.api.app import create_app
+    from madhyast_sat.jobs.handlers import h_ingest
+    from madhyast_sat.models import AuditLog, DataPull
+
+    user(db, "admin-pl", ["admin"])
+    db.commit()
+    c = TestClient(create_app())
+    h = {"Authorization": f"Bearer {c.post('/v1/auth/dev-login', json={'subject': 'admin-pl'}).json()['token']}"}
+    end = (date.today() - timedelta(days=1)).isoformat()
+    body = {"region": "shivamogga", "start": (date.today() - timedelta(days=10)).isoformat(), "end": end}
+    pv = c.post("/v1/pulls/preview", headers=h, json=body).json()
+    assert pv["chunks"] == 1 and pv["rules_will_run"]
+    assert c.post("/v1/pulls", headers=h, json=body).status_code == 422  # no reason
+    r = c.post("/v1/pulls", headers=h, json={**body, "reason": "after heavy rain"})
+    assert r.status_code == 202, r.text
+    pid = r.json()["id"]
+    assert c.get(f"/v1/pulls/{pid}", headers=h).json()["detail"]["chunks"][0]["status"] == "queued"
+    assert c.get("/v1/pulls", headers=h).json()[0]["reason"] == "after heavy rain"
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "pull.create")).actor_label
+    assert c.post(f"/v1/pulls/{pid}/cancel", headers=h).json()["status"] == "cancelled"
+    assert c.post(f"/v1/pulls/{pid}/cancel", headers=h).status_code == 409
+    assert c.get("/v1/pulls/freshness", headers=h).json()["items"]
+    officer = c.post("/v1/auth/dev-login", json={"subject": "lrp-sagar"}).json()["token"]
+    assert c.get("/v1/pulls", headers={"Authorization": f"Bearer {officer}"}).status_code == 403
+    # the scheduler's ingest job now opens a catch-up pull
+    res = h_ingest(db, {"collection": "sentinel-2-l2a"})
+    assert db.get(DataPull, res["pull_id"]).trigger == "schedule"
+    assert "skipped" in h_ingest(db, {"collection": "sentinel-2-l2a"})  # one at a time

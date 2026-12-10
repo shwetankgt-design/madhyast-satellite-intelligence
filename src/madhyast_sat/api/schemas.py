@@ -97,6 +97,28 @@ class IngestBody(BaseModel):
         return self
 
 
+class PullBody(BaseModel):
+    collection: Literal["sentinel-2-l2a", "sentinel-1-rtc"] = "sentinel-2-l2a"
+    region: str | None = Field(None, description="One region; default every enabled region")
+    mode: Literal["range", "incremental"] = Field("range", description="incremental: from the watermark to today")
+    start: date | None = None
+    end: date | None = None
+    max_cloud: float | None = Field(None, ge=0, le=100, description="Override the region's cloud limit (%)")
+    auto_process: bool = Field(True, description="Queue processing for each new image")
+    evaluate_after: bool = Field(True, description="Run rules when the pull finishes (recent windows only)")
+    reason: str = Field("", max_length=500)
+
+    @model_validator(mode="after")
+    def _window(self):
+        if self.mode == "range" and (self.start is None or self.end is None):
+            raise ValueError("a date-range pull needs start and end")
+        if self.start and self.end and self.start > self.end:
+            raise ValueError("start must not be after end")
+        if self.start and self.end and (self.end - self.start).days >= 400:
+            raise ValueError("pull at most 400 days at a time")
+        return self
+
+
 class EvaluateBody(BaseModel):
     programme: str | None = Field(None, description="One programme; default every live programme")
     as_of: date | None = None

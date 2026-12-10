@@ -69,7 +69,8 @@ def ingest(session: Session, collection: str, start: date | None = None, end: da
             "new": sum(r.get("new", 0) for r in results.values())}
 
 
-def _ingest_area(session, profile, collection, area, start, end, max_cloud) -> dict:
+def _ingest_area(session, profile, collection, area, start, end, max_cloud, *, pull_id=None,
+                 auto_process=True) -> dict:
     s = get_settings()
     errors: list[str] = []
     for name in s.imagery_providers:
@@ -99,11 +100,16 @@ def _ingest_area(session, profile, collection, area, start, end, max_cloud) -> d
                 properties={k: props.get(k) for k in ("proj:epsg", "proj:code", "s2:processing_baseline",
                                                       "sat:orbit_state", "s2:nodata_pixel_percentage")
                             if props.get(k) is not None},
+                pull_id=pull_id,
             ).on_conflict_do_nothing(index_elements=["collection", "item_id"]).returning(Scene.id)
             sid = session.execute(stmt).scalar()
             if sid:
                 new_ids.append(sid)
-                enqueue(session, "process_scene", {"scene_id": sid}, dedupe_key=f"process_scene:{sid}")
+                if auto_process:
+                    enqueue(session, "process_scene", {"scene_id": sid}, dedupe_key=f"process_scene:{sid}",
+                            pull_id=pull_id)
         log.info("ingest finished", provider=name, collection=collection, found=len(items), new=len(new_ids))
-        return {"provider": name, "found": len(items), "new": len(new_ids), "failed_providers": errors}
+        latest = max((i.datetime for i in items if i.datetime), default=None)
+        return {"provider": name, "found": len(items), "new": len(new_ids), "failed_providers": errors,
+                "latest_image_at": latest.isoformat() if latest else None}
     raise ProviderError(f"no provider could serve {collection}: {errors or 'none configured'}")

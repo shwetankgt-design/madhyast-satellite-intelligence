@@ -182,16 +182,38 @@ Data Managers load records in bulk with `madhyast-sat import-farms` (GeoJSON; se
 
 **Pull satellite data (`#/datapull`)** (Admin, Analyst, Agronomy Lead)
 
-Fetch imagery by hand, for any date range up to 400 days.
+Plan, start and track imagery pulls. A **pull** is one request for images: a satellite, a region (or all regions)
+and a date window. Every pull is recorded with who asked, why, and what it produced.
 
-1. **Pull images**: choose the satellite, region and dates (or a quick range) and click **Pull satellite data**.
-   Images already fetched are never fetched twice. New ones are processed automatically.
-2. **Process and evaluate**: **Process pending images** queues anything fetched but not yet processed.
-   **Run rules now**, **Rebuild own-normal baselines** and **Fetch weather** are here too. The page refreshes
-   by itself while the worker is busy.
-3. **What has been fetched**: per satellite, the first and latest image, when data was last fetched, and how many
-   images are processed, waiting, skipped (cloud or no farm coverage) or failed.
-4. **Coverage by month** and **Previous pulls** (every search run, by schedule or by hand, with the number of new images).
+1. **Data freshness**: for each region and satellite, the date up to which the archive has been searched with no
+   gaps, how many days behind that is, and the newest image. Target: **fresh** ≤ 7 days behind, **aging** ≤ 14,
+   **stale** beyond that, **never** if not searched yet. **Catch up** fills in the form for that row.
+2. **Plan a pull**:
+   - **Catch up since last search** (default): from the freshness date (minus 3 days, for images the archive
+     publishes late) to today.
+   - **Choose dates**: any window up to 400 days, ending today or earlier.
+   - **Advanced options**: cloud limit for this pull (blank = region setting); process new images automatically
+     (untick for very large history loads, then use **Process pending images** later); run rules when the pull
+     finishes (only when the window ends within the last 30 days).
+   - **Reason** (required, at least 5 characters): kept in the audit trail.
+   - Click **Check plan**. It shows the window, the number of search parts, images already held (never fetched
+     again), farms per region, and warnings (regions with no farms, history windows, an overlapping pull still
+     running). **Start pull** is enabled only after a valid plan.
+3. **Pulls**: every pull, by hand, by schedule or by API. Filter by Active, Needs attention, By hand, By schedule.
+   Each row shows search progress (parts done / total, failures) and images found, new and processed.
+   - **Open**: each search part (region, window, tries, found, new, archive used, error) and every image the pull
+     brought in, with its cloud cover, status and farms updated.
+   - **Cancel** (active pulls): waiting parts are cancelled; parts already running finish and their images are kept.
+   - **Retry failed** (partial or failed pulls): only the failed parts run again.
+4. **Live view** of the pipeline stages and the latest job events (unchanged).
+5. **Process and evaluate**: **Process pending images**, **Run rules now**, **Rebuild own-normal baselines** and
+   **Fetch weather**.
+6. **What has been fetched** and **Coverage by month**.
+
+Pull status: **queued → searching → processing → completed**, or **partial** (some parts failed), **failed** (all
+failed) or **cancelled**. Large windows are split into 15-day parts per region, so one archive timeout costs one
+part, not the whole pull. Two pulls for overlapping windows of the same satellite and region cannot run at the same
+time.
 
 **Imagery pipeline (`#/pipeline`)** (Admin, Analyst)
 
@@ -413,7 +435,7 @@ New images are found, processed and turned into work without anyone pressing a b
 
 | Schedule | Job | What it does |
 |---|---|---|
-| Every 6 h | `ingest_scenes` (Sentinel-2) | Searches the last 10 days for new optical images over all monitored areas |
+| Every 6 h | `ingest_scenes` (Sentinel-2) | Opens a catch-up pull: from the freshness date to today, in 15-day `pull_chunk` parts |
 | Every 12 h | `ingest_scenes` (Sentinel-1) | Same for radar (sees through cloud) |
 | Daily | `fetch_weather` | NASA POWER rain, humidity, temperature per 0.5° cell |
 | Per new scene | `process_scene` | Cloud mask, per-farm indices, 10 m cell grids, quality flags, step timings |

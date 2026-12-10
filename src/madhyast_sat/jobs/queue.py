@@ -20,11 +20,13 @@ def enqueue(
     delay_s: int = 0,
     priority: int = 0,
     max_attempts: int = 5,
+    pull_id: int | None = None,
 ) -> int | None:
     """Returns the job id, or None when an identical job (same dedupe_key) is already queued or running."""
     stmt = (
         insert(Job)
         .values(kind=kind, payload=payload or {}, dedupe_key=dedupe_key, priority=priority, max_attempts=max_attempts,
+                pull_id=pull_id,
                 run_after=datetime.now(UTC) + timedelta(seconds=delay_s))
         .on_conflict_do_nothing(
             index_elements=["dedupe_key"],

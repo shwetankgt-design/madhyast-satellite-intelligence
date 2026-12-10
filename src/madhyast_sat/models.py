@@ -233,6 +233,7 @@ class Scene(Base):
     farms_processed: Mapped[int] = mapped_column(Integer, default=0)
     discovered_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
     processed_at: Mapped[datetime | None] = mapped_column(TS)
+    pull_id: Mapped[int | None] = mapped_column(ForeignKey("data_pull.id", ondelete="SET NULL"))  # first found by
     __table_args__ = (
         UniqueConstraint("collection", "item_id"),
         Index("ix_scene_acquired", "acquired_at"),
@@ -581,6 +582,7 @@ class Job(Base):
     result: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(TS)
+    pull_id: Mapped[int | None] = mapped_column(ForeignKey("data_pull.id", ondelete="SET NULL"), index=True)
     __table_args__ = (
         Index("ix_job_claim", "status", "run_after", "priority"),
         Index(
@@ -590,6 +592,54 @@ class Job(Base):
             postgresql_where=text("status in ('queued','running') and dedupe_key is not null"),
         ),
     )
+
+
+PULL_ACTIVE = ("queued", "searching", "processing")
+PULL_DONE = ("completed", "partial", "failed", "cancelled")
+
+
+class DataPull(Base):
+    """One request for imagery (by a person or the scheduler): the unit an operator plans, watches, cancels and
+    audits. It fans out into search chunks (region x time window) and then process jobs, all linked by pull_id,
+    so every scene and farm value can be traced back to the pull that brought it in."""
+
+    __tablename__ = "data_pull"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    collection: Mapped[str] = mapped_column(String(40))
+    region_code: Mapped[str | None] = mapped_column(String(40))  # None = every enabled region
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    mode: Mapped[str] = mapped_column(String(20))  # range | incremental
+    trigger: Mapped[str] = mapped_column(String(20))  # manual | schedule | api
+    reason: Mapped[str] = mapped_column(Text, default="")
+    options: Mapped[dict] = mapped_column(JSONB, default=dict)  # max_cloud, auto_process, evaluate_after
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    chunks_total: Mapped[int] = mapped_column(Integer, default=0)
+    summary: Mapped[dict] = mapped_column(JSONB, default=dict)
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("app_user.id", ondelete="SET NULL"))
+    requested_label: Mapped[str] = mapped_column(String(160), default="system")
+    created_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(TS)
+    finished_at: Mapped[datetime | None] = mapped_column(TS)
+    __table_args__ = (
+        CheckConstraint("start_date <= end_date", name="ck_data_pull_window"),
+        CheckConstraint("status in ('queued','searching','processing','completed','partial','failed','cancelled')",
+                        name="ck_data_pull_status"),
+        Index("ix_data_pull_active", "collection", "status"),
+    )
+
+
+class IngestWatermark(Base):
+    """How far the archive has been searched without a gap, per sensor and region: drives catch-up pulls and the
+    data freshness SLA."""
+
+    __tablename__ = "ingest_watermark"
+    collection: Mapped[str] = mapped_column(String(40), primary_key=True)
+    region_code: Mapped[str] = mapped_column(String(40), primary_key=True)
+    covered_through: Mapped[date] = mapped_column(Date)
+    latest_image_at: Mapped[datetime | None] = mapped_column(TS)
+    last_success_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
+    last_pull_id: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class Schedule(Base):
