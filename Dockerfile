@@ -11,6 +11,8 @@ RUN pip install --upgrade pip && pip install .
 
 COPY alembic.ini ./
 COPY migrations ./migrations
+# source files keep the build host's modes; make them readable for the non-root user (alembic imports src/)
+RUN chmod -R a+rX /app
 
 RUN useradd --create-home --uid 10001 app
 USER app
