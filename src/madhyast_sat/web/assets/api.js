@@ -85,40 +85,59 @@
   function screens() { return (session && session.user && session.user.screens) || []; }
   function canScreen(id) { var s = screens(); return s.indexOf("*") >= 0 || s.indexOf(id) >= 0; }
 
+  // Sign-in landing page: brand story on the left, sign-in on the right (stacked on phones).
+  function loginShell(title, subtitle, body) {
+    return '<div class="login"><section class="login-hero">' +
+      // drop the official file in as assets/dgtl-logo.svg (or .png); until then the text mark shows
+      '<div class="dgtl"><img src="assets/dgtl-logo.svg" alt="DGTL" onload="this.nextSibling.hidden=true" onerror="if(/svg$/.test(this.src))this.src=\'assets/dgtl-logo.png\';else this.remove()"><span>DGTL</span></div>' +
+      '<div class="login-story"><h1>See every farm from space.</h1><p>Satellite crop intelligence that turns each new image into clear work for the field team.</p>' +
+      '<ul><li><b>Watch</b> crop health on 10 m squares of every plot</li><li><b>Decide</b> with rules your agronomists approve</li><li><b>Act</b> through field officers, with photo proof</li></ul></div>' +
+      '<div class="login-foot">Sentinel-1 and Sentinel-2 imagery</div></section>' +
+      '<main class="login-main"><div class="login-form"><div><h2>' + esc(title) + '</h2><p class="muted">' + esc(subtitle) + "</p></div>" + body + "</div></main></div>";
+  }
+
   async function renderLogin(root, title, subtitle) {
     var users = [], err = null;
     var needCode = false;
     try { users = await api("GET", "/auth/dev-users", undefined, { quiet: true }); } catch (e) { users = []; err = e.message; needCode = e.status === 403; }
     if (needCode) {
-      root.innerHTML = '<div class="login"><div class="card"><div class="brand" style="padding:0"><div class="brand-mark" style="color:#fff">M</div>' +
-        '<div><b>' + esc(title) + '</b><span class="muted">' + esc(subtitle) + '</span></div></div>' +
-        '<div class="note">This UAT site needs an access code. Ask the project team for it.</div>' +
+      root.innerHTML = loginShell(title, subtitle, '<div class="note">This UAT site needs an access code. Ask the project team for it.</div>' +
         '<form id="uat-f" class="stack"><label class="field"><span>Access code</span><input id="uat-c" type="password" autocomplete="off" required></label>' +
-        '<button class="btn primary" type="submit">Continue</button>' + (store("madhyast.uatcode") ? '<div class="note crit small">That code was not accepted.</div>' : "") + "</form></div></div>";
+        '<button class="btn primary login-go" type="submit">Continue</button>' + (store("madhyast.uatcode") ? '<div class="note crit small">That code was not accepted.</div>' : "") + "</form>");
       root.querySelector("#uat-f").onsubmit = function (ev) { ev.preventDefault(); store("madhyast.uatcode", root.querySelector("#uat-c").value.trim()); location.reload(); };
       return;
     }
     var roleText = { agronomist: "Agronomy lead", fpo_manager: "FPO / society manager", admin: "Administrator", rule_author: "Rule author", rule_approver: "Rule approver", analyst: "Analyst",
       field_officer: "Field officer (LRP)", data_manager: "Data manager", viewer: "Viewer" };
-    root.innerHTML = '<div class="login"><div class="card"><div class="brand" style="padding:0"><div class="brand-mark" style="color:#fff">M</div>' +
-      '<div><b>' + esc(title) + '</b><span class="muted">' + esc(subtitle) + '</span></div></div>' +
+    function roles(u) { return u.roles.map(function (r) { return roleText[r] || r; }).join(", "); }
+    root.innerHTML = loginShell(title, subtitle,
       (IS_APP ? '<div class="card stack" style="padding:12px"><label class="field"><span>Server address</span><input id="srv" inputmode="url" placeholder="http://192.168.1.20:8080" value="' + esc(base()) + '"><small>The computer running scripts/run-local.sh (same Wi-Fi), or your production URL.</small></label>' +
         '<button class="btn" id="srv-save">Save and connect</button>' + (err && base() ? '<div class="note crit small">Cannot reach ' + esc(base()) + ": " + esc(err) + "</div>" : "") + "</div>" : "") +
-      '<div class="note">UAT sign-in: choose a test user. Production signs in through your identity provider (OIDC).</div>' +
-      (users.length ? '<div class="stack">' + users.map(function (u) {
-        return '<button class="user-btn" data-sub="' + esc(u.subject) + '"><span><b>' + esc(u.name || u.subject) + '</b><br><span class="small muted mono">' +
-          esc(u.subject) + '</span></span><span class="pill brand">' + esc(u.roles.map(function (r) { return roleText[r] || r; }).join(", ")) + '</span></button>';
-      }).join("") + "</div>" : (IS_APP && !base() ? '<div class="note"><span>Enter the server address above to sign in.</span></div>' :
-        '<div class="note crit"><span>No users found. Check the server is running (<span class="mono">scripts/run-local.sh</span>)' + (err ? ": " + esc(err) : "") + ".</span></div>")) +
-      "</div></div>";
+      (users.length ? '<form id="login-f" class="stack"><label class="field"><span>Login name</span><select id="login-u" required><option value="">Choose your name</option>' +
+        users.map(function (u) { return '<option value="' + esc(u.subject) + '">' + esc((u.name || u.subject) + " — " + roles(u)) + "</option>"; }).join("") + "</select></label>" +
+        '<div class="small muted" id="login-who" aria-live="polite"></div><button class="btn primary login-go" type="submit">Sign in</button></form>' +
+        '<p class="small muted">UAT sign-in with test users. Production signs in through your identity provider (OIDC).</p>'
+        : (IS_APP && !base() ? '<div class="note"><span>Enter the server address above to sign in.</span></div>' :
+          '<div class="note crit"><span>No users found. Check the server is running (<span class="mono">scripts/run-local.sh</span>)' + (err ? ": " + esc(err) : "") + ".</span></div>")));
     var sv = root.querySelector("#srv-save");
     if (sv) sv.onclick = function () { store("madhyast.server", root.querySelector("#srv").value.trim().replace(/\/+$/, "")); location.reload(); };
-    root.querySelectorAll(".user-btn").forEach(function (b) {
-      b.onclick = async function () {
-        var r = await api("POST", "/auth/dev-login", { subject: b.dataset.sub });
-        session = { token: r.token, user: r.user }; store(KEY, session); location.reload();
-      };
-    });
+    var f = root.querySelector("#login-f");
+    if (!f) return;
+    var sel = f.querySelector("#login-u"), last = store("madhyast.lastuser");
+    function who() {
+      var u = users.filter(function (x) { return x.subject === sel.value; })[0], t = (u && u.territory) || {};
+      f.querySelector("#login-who").textContent = u ? "Signs in as " + u.subject + ((t.areas || []).length ? " · " + t.areas.join(", ") : "") : "";
+    }
+    if (users.some(function (u) { return u.subject === last; })) sel.value = last;
+    sel.onchange = who; who();
+    f.onsubmit = async function (ev) {
+      ev.preventDefault();
+      var go = f.querySelector(".login-go"); go.disabled = true;
+      try {
+        var r = await api("POST", "/auth/dev-login", { subject: sel.value });
+        store("madhyast.lastuser", sel.value); session = { token: r.token, user: r.user }; store(KEY, session); location.reload();
+      } catch (e) { go.disabled = false; }
+    };
   }
 
   function fmtDate(v) {

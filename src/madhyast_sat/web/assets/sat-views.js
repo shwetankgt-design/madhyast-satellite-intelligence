@@ -432,6 +432,7 @@
       "Plan, start and track imagery pulls. Each pull is recorded with who asked and why, split into small parts that retry on their own, and traced through to the images and farm values it produced. The scheduler runs a catch-up pull every 6 hours.",
       ["FR-SAT-01", "FR-SAT-02"], '<button class="btn sm" id="dp-refresh">Refresh</button>') +
       '<div class="card"><div class="card-head"><div><h2>Data freshness</h2><p>How far each satellite archive has been searched for each region, with no gaps. Target: searched up to the last 7 days.</p></div></div><div id="dp-fresh"></div></div>' +
+      '<div id="dp-now" role="status" aria-live="polite"></div>' +
       '<div class="card"><div class="card-head"><div><h2>1. Plan a pull</h2><p>Choose what to fetch, check the plan, then start it. Large windows are split into 15-day parts that run and retry on their own. Images already held are never fetched twice.</p></div></div>' +
       '<div class="chips" id="dp-mode" style="margin-bottom:10px"><button class="chip on" data-m="incremental">Catch up since last search</button><button class="chip" data-m="range">Choose dates</button></div>' +
       '<div class="grid g4"><label class="field"><span>Satellite</span><select id="dp-col"><option value="sentinel-2-l2a">' + COL["sentinel-2-l2a"] + '</option><option value="sentinel-1-rtc">' + COL["sentinel-1-rtc"] + "</option></select></label>" +
@@ -521,6 +522,20 @@
     var REGNAME = {}; regs.forEach(function (r) { REGNAME[r.code] = r.name; });
     function sat(c) { return c === "sentinel-1-rtc" ? "Sentinel-1" : "Sentinel-2"; }
     function pullStatus(p) { return sp(p.status === "partial" ? "partial" : p.status); }
+    var ACTIVE = ["queued", "searching", "processing"];
+    var NOW = { queued: "Waiting for the worker to start", searching: "Searching the archive", processing: "Processing images" };
+    // what is running right now, above the plan, so nobody starts the same work twice
+    function drawNow(d) {
+      var on = d.pulls.filter(function (p) { return ACTIVE.indexOf(p.status) >= 0; });
+      var other = d.recent.filter(function (j) { return j.status === "running" && !j.pull_id; });
+      var lines = on.map(function (p) {
+        return "<li><b>Pull #" + p.id + " · " + esc(NOW[p.status]) + "</b> · " + esc(sat(p.collection) + " · " + (p.region ? REGNAME[p.region] || p.region : "All regions")) + " · " + fd(p.start) + " to " + fd(p.end) +
+          " · search " + p.chunks_done + "/" + p.chunks_total + " parts · images " + fn(p.process_done) + "/" + fn(p.process_total) + " processed</li>"; })
+        .concat(other.map(function (j) { return "<li><b>" + esc(KIND[j.kind] || j.kind) + " is running</b> · " + esc(eventText(j)) + "</li>"; }));
+      document.getElementById("dp-now").innerHTML = lines.length ?
+        '<div class="note warn" style="border-left:4px solid var(--warn);margin-bottom:12px"><b>Running now</b><ul style="margin:6px 0 0;padding-left:20px">' + lines.join("") + "</ul></div>" :
+        '<div class="note" style="margin-bottom:12px">Nothing is running now.</div>';
+    }
     function drawFresh(f) {
       document.getElementById("dp-fresh").innerHTML = table([
         { h: "Region", v: function (x) { return esc(x.region_name); } },
@@ -552,6 +567,7 @@
         { h: "", v: function (p) { return '<button class="btn sm" data-open="' + p.id + '">Open</button>' +
             (["queued", "searching", "processing"].indexOf(p.status) >= 0 ? ' <button class="btn sm" data-cancel="' + p.id + '">Cancel</button>' : "") +
             (p.status === "partial" || p.status === "failed" ? ' <button class="btn sm" data-retry="' + p.id + '">Retry failed</button>' : ""); } }], rows);
+      document.querySelectorAll("#dp-pulls [data-cancel]").forEach(function (b) { b.closest("tr").style.background = "var(--warn-soft)"; });  // only active pulls can be cancelled
       document.querySelectorAll("[data-open]").forEach(function (b) { b.onclick = function () { openPull(b.dataset.open); }; });
       document.querySelectorAll("[data-cancel]").forEach(function (b) { b.onclick = function () { confirmAct("Cancel pull #" + b.dataset.cancel + "?", "Waiting parts are cancelled. Parts already running finish, and images they find are kept.", "Cancel pull", "/pulls/" + b.dataset.cancel + "/cancel"); }; });
       document.querySelectorAll("[data-retry]").forEach(function (b) { b.onclick = async function () { try { var r = await api("POST", "/pulls/" + b.dataset.retry + "/retry"); M.toast(r.jobs_requeued + " failed parts queued again"); load(); } catch (x) { M.toast(x.message); } }; });
@@ -631,7 +647,7 @@
     async function load() {
       var d = await api("GET", "/pipeline/data-status", undefined, { quiet: true });
       if (!alive || !document.getElementById("dp-kpis")) return;
-      drawFlow(d); drawFeed(d);
+      drawNow(d); drawFlow(d); drawFeed(d);
       var q = d.process_queue, busy = Object.keys(d.stages).some(function (k) { return d.stages[k].queued + d.stages[k].running > 0; });
       document.getElementById("dp-kpis").innerHTML = '<div class="grid g4">' +
         kpi("Fetched, not yet processed", fn(d.pending_scenes), "images", "Use Process pending images") +
