@@ -1,14 +1,15 @@
 """Where and what to monitor: regions (any polygon on Earth), crops, crop calendars, programmes."""
 
-from datetime import date
+from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ... import registry
+from ... import geomaster, registry
 from ...calendar import stages_on
-from ...errors import NotFound
+from ...errors import Conflict, Invalid, NotFound
+from ...ingest.pulls import create_pull
 from ...models import Crop, CropCalendar, Farm, Programme, Region, RuleSet
 from ...rules.templates import TEMPLATES
 from ...security import Principal, get_session, require
@@ -45,8 +46,19 @@ def get_region(code: str, session: Session = Depends(get_session), _: Principal 
 @router.put("/regions/{code}")
 def put_region(code: str, body: schemas.RegionBody, session: Session = Depends(get_session),
                p: Principal = Depends(require("config:write"))):
+    new = session.get(Region, code) is None
     r = registry.upsert_region(session, p, code, body.model_dump(exclude_none=True))
-    return _region(session, r)
+    pulls, note = [], None
+    if new:  # fetch recent images straight away so farms registered here get values without waiting
+        end = date.today()
+        for col in r.collections:
+            try:
+                pulls.append(create_pull(session, collection=col, region_code=r.code, start=end - timedelta(days=120),
+                                         end=end, mode="range", trigger="manual", reason=f"new region {r.code}",
+                                         actor_id=p.user_id, actor_label=p.label).id)
+            except (Conflict, Invalid) as e:
+                note = e.message
+    return {**_region(session, r), "pull_ids": pulls, "pull_note": note}
 
 
 @router.get("/crops")
@@ -119,3 +131,23 @@ def patch_programme(code: str, body: schemas.ProgrammePatch, session: Session = 
 def templates(_: Principal = Depends(require("config:read"))):
     return [{"code": k, "description": v["description"], "rules": [r["code"] for r in v["rule_set"]["rules"]]}
             for k, v in TEMPLATES.items()]
+
+
+# ---------------------------------------------------------------- country & boundary master
+
+
+@router.get("/geo/countries")
+def geo_countries(session: Session = Depends(get_session), _: Principal = Depends(require("config:read"))):
+    return geomaster.countries(session)
+
+
+@router.get("/geo/areas")
+def geo_areas(country: str, level: int, q: str = "", parent_id: int | None = None, limit: int = Query(30, le=100),
+              session: Session = Depends(get_session), _: Principal = Depends(require("config:read"))):
+    return geomaster.search(session, country.upper(), level, q, parent_id, limit)
+
+
+@router.get("/geo/boundary")
+def geo_boundary(ids: list[int] = Query(..., max_length=2000), session: Session = Depends(get_session),
+                 _: Principal = Depends(require("config:read"))):
+    return geomaster.boundary(session, ids)

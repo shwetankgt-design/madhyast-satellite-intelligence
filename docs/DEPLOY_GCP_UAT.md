@@ -69,3 +69,20 @@ the worker runs for a few minutes every 5 minutes. To pause everything:
 gcloud scheduler jobs pause msat-worker-trigger msat-scheduler-trigger --location asia-south1 --project arecanutgt
 gcloud sql instances patch madhyast-sat-db --activation-policy NEVER --project arecanutgt
 ```
+
+## Boundary master (once, or when the files change)
+
+Upload the three geoBoundaries India files (simplified ADM1, ADM2, ADM5) to `gs://arecanutgt-msat-media/boundaries/`,
+then run the loader after `msat-migrate`:
+
+```bash
+gcloud run jobs deploy msat-boundaries --project arecanutgt --region asia-south1 --image $TAG \
+  --service-account msat-run@arecanutgt.iam.gserviceaccount.com \
+  --set-cloudsql-instances arecanutgt:asia-south1:madhyast-sat-db \
+  --set-env-vars MSAT_ENV=local,MSAT_AUTH_MODE=local \
+  --set-secrets MSAT_DATABASE_URL=msat-db-url:latest,MSAT_LOCAL_JWT_SECRET=msat-jwt-secret:latest \
+  --add-volume name=geo,type=cloud-storage,bucket=arecanutgt-msat-media \
+  --add-volume-mount volume=geo,mount-path=/geo --memory 1Gi --task-timeout 3600 --max-retries 0 \
+  --command sh --args="^;^-c;cd /geo/boundaries && madhyast-sat load-boundaries IN 1 ADM1.geojson && madhyast-sat load-boundaries IN 2 ADM2.geojson && madhyast-sat load-boundaries IN 3 ADM5.geojson" \
+  --execute-now --wait
+```

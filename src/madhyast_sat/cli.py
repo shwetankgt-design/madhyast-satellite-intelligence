@@ -77,6 +77,15 @@ def import_farms(path: Path = typer.Argument(..., exists=True, help="GeoJSON Fea
                                "by_tier": r.by_tier, "rejected": r.rejected[:20]}, default=str))
 
 
+@app.command("load-boundaries")
+def load_boundaries(country: str, level: int, path: Path = typer.Argument(..., exists=True)):
+    """Load the boundary master for one level (1 state, 2 district, 3 village). Load higher levels first."""
+    from . import geomaster
+
+    with session_scope() as s:
+        typer.echo(json.dumps(geomaster.load(s, country.upper(), level, path)))
+
+
 @app.command()
 def ingest(collection: str = "sentinel-2-l2a", start: str | None = None, end: str | None = None,
            region: str | None = typer.Option(None, help="One region code; default every enabled region"),

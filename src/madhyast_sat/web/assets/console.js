@@ -673,27 +673,91 @@
             { h: "Formula", v: function (i) { return '<span class="mono">' + esc(i.expression) + "</span>"; } }, { h: "Valid range", v: function (i) { return i.valid_min + " … " + i.valid_max; } }], idx) + "</div>";
       }
     }
-    function regionModal(r) {
-      M.modal("<h2>" + (r ? "Edit " + esc(r.name) : "New region") + '</h2><div class="grid g2"><label class="field"><span>Code</span><input id="r-code" value="' + esc(r ? r.code : "") + '" ' + (r ? "readonly" : "") + '></label>' +
-        '<label class="field"><span>Name</span><input id="r-name" value="' + esc(r ? r.name : "") + '"></label><label class="field"><span>Country (ISO)</span><input id="r-country" maxlength="2" value="' + esc(r ? r.country : "") + '"></label>' +
-        '<label class="field"><span>Timezone</span><input id="r-tz" value="' + esc(r ? r.timezone : "UTC") + '"></label></div>' +
-        '<label class="field"><span>Admin levels, top-down (comma separated)</span><input id="r-levels" value="' + esc(r ? (r.admin_levels || []).join(", ") : "") + '" placeholder="state, district, village"></label>' +
-        '<label class="field"><span>Boundary (GeoJSON Polygon / MultiPolygon, lon/lat)</span><textarea class="code" style="min-height:160px" id="r-geom">' + esc(r ? JSON.stringify(r.geometry) : "") + "</textarea></label>" +
+    function slug(t) { return t.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36); }
+    function freeCode(name, taken) { var b = slug(name) || "x", c = b, n = 2; while (taken.indexOf(c) >= 0) c = b + "-" + n++; return c; }
+    async function regionModal(r) {
+      var countries = await api("GET", "/geo/countries"), taken = (await api("GET", "/regions")).map(function (x) { return x.code; });
+      var cname = {}; countries.forEach(function (c) { cname[c.code] = c.name; });
+      M.modal("<h2>" + (r ? "Edit " + esc(r.name) : "New region") + '</h2>' +
+        '<div class="grid g2"><label class="field"><span>Country</span><input id="r-country" list="r-countries" autocomplete="off" placeholder="Type to search" value="' + esc(r ? cname[r.country] || r.country : "India") + '"><datalist id="r-countries">' +
+        countries.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join("") + "</datalist></label>" +
+        '<label class="field"><span>Timezone</span><input id="r-tz" value="' + esc(r ? r.timezone : "Asia/Kolkata") + '"></label></div>' +
+        '<div id="r-pick"><div class="grid g2"><label class="field"><span>District</span><input id="r-district" list="r-districts" autocomplete="off" placeholder="Type a district name"><datalist id="r-districts"></datalist></label>' +
+        '<label class="field"><span>State (filled from district)</span><input id="r-state" readonly></label></div>' +
+        '<label class="field"><span>Villages (optional; leave empty for the whole district)</span><input id="r-village" list="r-villages" autocomplete="off" placeholder="Pick a district first" disabled><datalist id="r-villages"></datalist></label>' +
+        '<div class="chips" id="r-chips"></div></div>' +
+        '<div class="small muted" id="r-note" style="margin:6px 0"></div>' +
+        '<div class="grid g2"><label class="field"><span>Name</span><input id="r-name" value="' + esc(r ? r.name : "") + '"></label><label class="field"><span>Code (automatic)</span><input id="r-code" readonly value="' + esc(r ? r.code : "") + '"></label></div>' +
+        '<label class="field"><span>Admin levels, top-down</span><input id="r-levels" value="' + esc(r ? (r.admin_levels || []).join(", ") : "state, district, village") + '"></label>' +
+        '<details><summary class="small">Boundary (filled automatically; edit only if needed)</summary><textarea class="code" style="min-height:120px" id="r-geom">' + esc(r ? JSON.stringify(r.geometry) : "") + "</textarea></details>" +
         '<div class="row" style="justify-content:flex-end"><button class="btn" data-close>Cancel</button>' + (write ? '<button class="btn primary" id="r-ok">Save region</button>' : "") + "</div>",
         function (el, close) {
-          var ok = el.querySelector("#r-ok");
+          var $ = function (id) { return el.querySelector(id); };
+          var district = null, villages = [], found = {}, timer;
+          function country() { var v = $("#r-country").value.trim().toLowerCase(); return countries.filter(function (c) { return c.name.toLowerCase() === v || c.code.toLowerCase() === v; })[0]; }
+          function note(t) { $("#r-note").textContent = t; }
+          function countryChanged() {
+            var c = country(); district = null; villages = []; chips();
+            $("#r-district").value = $("#r-state").value = ""; $("#r-village").value = ""; $("#r-village").disabled = true;
+            $("#r-pick").hidden = !(c && c.has_boundaries);
+            note(c && !c.has_boundaries ? "No district or village boundaries are loaded for " + c.name + ". Paste the boundary below." : "");
+          }
+          // two villages of a district can share a name: number the repeats so each can be picked
+          function label(a, level, seen) { var n = seen[a.name] = (seen[a.name] || 0) + 1; return level === 2 ? a.name + " — " + (a.parent || "state unknown") : n > 1 ? a.name + " (" + n + ")" : a.name; }
+          function lookup(input, list, level, parent) {
+            clearTimeout(timer);
+            timer = setTimeout(async function () {
+              var c = country(); if (!c) return;
+              var rows = await api("GET", "/geo/areas?country=" + c.code + "&level=" + level + "&q=" + encodeURIComponent(input.value) + (parent ? "&parent_id=" + parent : ""), undefined, { quiet: true });
+              var seen = {}, labels = rows.map(function (a) { var t = label(a, level, seen); found[t] = a; return t; });
+              list.innerHTML = labels.map(function (t) { return '<option value="' + esc(t) + '">'; }).join("");
+            }, 200);
+          }
+          async function fill() {
+            var ids = villages.length ? villages.map(function (v) { return v.id; }) : district ? [district.id] : [];
+            if (!ids.length) { $("#r-geom").value = ""; return; }
+            $("#r-geom").value = JSON.stringify(await api("GET", "/geo/boundary?" + ids.map(function (i) { return "ids=" + i; }).join("&")));
+            var name = villages.length === 1 ? villages[0].name + ", " + district.name : villages.length ? district.name + " (" + villages.length + " villages)" : district.name;
+            $("#r-name").value = name; if (!r) $("#r-code").value = freeCode(name, taken);
+            note("Boundary filled from " + (villages.length ? villages.length + " village(s)" : "the district") + ".");
+          }
+          function chips() {
+            $("#r-chips").innerHTML = villages.map(function (v, i) { return '<button type="button" class="chip on" data-i="' + i + '" aria-label="Remove ' + esc(v.name) + '">' + esc(v.name) + " ✕</button>"; }).join("");
+            el.querySelectorAll("#r-chips .chip").forEach(function (b) { b.onclick = function () { villages.splice(Number(b.dataset.i), 1); chips(); fill(); }; });
+          }
+          $("#r-country").onchange = countryChanged;
+          $("#r-district").oninput = function () {
+            var a = found[this.value];
+            if (!a) { lookup(this, $("#r-districts"), 2); return; }
+            district = a; villages = []; found = {}; found[this.value] = a; chips(); $("#r-villages").innerHTML = ""; $("#r-state").value = a.parent || ""; $("#r-village").disabled = false; $("#r-village").placeholder = "Type a village name"; fill();
+          };
+          $("#r-village").oninput = $("#r-village").onfocus = function () {
+            var a = found[this.value];
+            if (!a) { if (district) lookup(this, $("#r-villages"), 3, district.id); return; }
+            if (!villages.some(function (v) { return v.id === a.id; })) villages.push(a);
+            this.value = ""; chips(); fill();
+          };
+          $("#r-name").onchange = function () { if (!r) $("#r-code").value = freeCode(this.value, taken); };
+          var c0 = country(); $("#r-pick").hidden = !(c0 && c0.has_boundaries);
+          if (c0 && !c0.has_boundaries) note("Boundary lists are not loaded for " + c0.name + ". Paste the boundary below.");
+          var ok = $("#r-ok");
           if (ok) ok.onclick = async function () {
-            var geom = el.querySelector("#r-geom").value.trim(), body = { name: el.querySelector("#r-name").value, country: el.querySelector("#r-country").value.toUpperCase(),
-              timezone: el.querySelector("#r-tz").value, admin_levels: el.querySelector("#r-levels").value.split(",").map(function (s) { return s.trim(); }).filter(Boolean) };
+            var c = country(), geom = $("#r-geom").value.trim();
+            if (!c) { M.toast("Pick a country from the list", true); return; }
+            if (!$("#r-code").value || !$("#r-name").value.trim()) { M.toast("Pick a district or type a name", true); return; }
+            var body = { name: $("#r-name").value.trim(), country: c.code, timezone: $("#r-tz").value,
+              admin_levels: $("#r-levels").value.split(",").map(function (s) { return s.trim(); }).filter(Boolean) };
             if (geom) { try { body.geometry = JSON.parse(geom); } catch (e) { M.toast("Boundary is not valid JSON", true); return; } }
-            await api("PUT", "/regions/" + encodeURIComponent(el.querySelector("#r-code").value.trim()), body); close(); M.toast("Region saved"); render();
+            else if (!r) { M.toast("Pick a district to fill the boundary", true); return; }
+            var saved = await api("PUT", "/regions/" + encodeURIComponent($("#r-code").value), body); close();
+            M.toast(saved.pull_ids && saved.pull_ids.length ? "Region saved. Fetching the last 120 days of images (pull #" + saved.pull_ids.join(", #") + ")" : saved.pull_note || "Region saved"); render();
           };
         });
     }
     async function cropModal(c) {
       var cals = c ? await api("GET", "/crops/" + c.code + "/calendars") : [];
       var regs = await api("GET", "/regions");
-      M.modal("<h2>" + (c ? esc(c.name) : "New crop") + '</h2><div class="grid g2"><label class="field"><span>Code</span><input id="c-code" value="' + esc(c ? c.code : "") + '" ' + (c ? "readonly" : "") + '></label>' +
+      M.modal("<h2>" + (c ? esc(c.name) : "New crop") + '</h2><div class="grid g2"><label class="field"><span>Code (automatic)</span><input id="c-code" readonly value="' + esc(c ? c.code : "") + '"></label>' +
         '<label class="field"><span>Name</span><input id="c-name" value="' + esc(c ? c.name : "") + '"></label><label class="field"><span>Type</span><select id="c-type"><option>perennial</option><option>annual</option><option>biennial</option></select></label>' +
         '<label class="field"><span>Canopy NDVI minimum</span><input id="c-ndvi" type="number" step="0.01" value="' + (c && c.canopy_ndvi_min != null ? c.canopy_ndvi_min : "") + '"><small>Blank for annual crops</small></label></div>' +
         '<h3>Crop calendar</h3><p class="small muted" style="margin:0">Named stages (MM-DD). Rules can run only in chosen stages. Ranges may wrap the year end.</p>' +
@@ -702,6 +766,10 @@
         '<div class="row" style="justify-content:flex-end"><button class="btn" data-close>Close</button>' + (write || M.can("calendars:write") ? '<button class="btn" id="c-calsave">Save calendar</button>' : "") + (write ? '<button class="btn primary" id="c-ok">Save crop</button>' : "") + "</div>",
         function (el, close) {
           el.querySelector("#c-type").value = c ? c.crop_type : "perennial";
+          if (!c) el.querySelector("#c-name").oninput = async function () {
+            var taken = (await api("GET", "/crops", undefined, { quiet: true })).map(function (x) { return x.code; });
+            el.querySelector("#c-code").value = this.value.trim() ? freeCode(this.value, taken) : "";
+          };
           function showCal() {
             var reg = el.querySelector("#c-reg").value, cal = cals.filter(function (x) { return (x.region || "default") === reg; })[0];
             el.querySelector("#c-cal").value = JSON.stringify(cal ? cal.stages : [{ name: "growing", start: "06-01", end: "10-31" }], null, 2);

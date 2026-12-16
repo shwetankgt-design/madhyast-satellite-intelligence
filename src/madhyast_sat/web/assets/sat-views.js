@@ -530,7 +530,7 @@
         { h: "Behind by", num: true, v: function (x) { return x.lag_days == null ? "—" : x.lag_days + " d"; } },
         { h: "Newest image", v: function (x) { return fd(x.latest_image_at); } },
         { h: "State", v: function (x) { return sp({ fresh: "fresh", aging: "aging", stale: "stale", never: "never", no_farms: "no_farms" }[x.state]); } },
-        { h: "", v: function (x) { return x.farms && x.state !== "fresh" ? '<button class="btn sm" data-catch="' + esc(x.region) + '" data-col="' + esc(x.collection) + '">Catch up</button>' : ""; } }], f.items);
+        { h: "", v: function (x) { return x.state !== "fresh" ? '<button class="btn sm" data-catch="' + esc(x.region) + '" data-col="' + esc(x.collection) + '">Catch up</button>' : ""; } }], f.items);
       document.querySelectorAll("[data-catch]").forEach(function (b) { b.onclick = function () {
         setMode("incremental"); document.getElementById("dp-reg").value = b.dataset.catch; document.getElementById("dp-col").value = b.dataset.col;
         document.getElementById("dp-reason").value = "Catch up: data behind target"; document.getElementById("dp-reason").focus(); preview(); }; });
@@ -565,7 +565,6 @@
       M.modal("<h2>Pull #" + p.id + " · " + esc(sat(p.collection)) + "</h2>" +
         '<p class="small muted" style="margin:0 0 8px">' + fd(p.start) + " to " + fd(p.end) + " · " + esc(p.region ? REGNAME[p.region] || p.region : "All regions") + " · " + esc(TRIG[p.trigger] || p.trigger) + " by " + esc(p.requested_by) + " · " + ft(p.created_at) + "</p>" +
         '<p class="small" style="margin:0 0 8px"><b>Why:</b> ' + esc(p.reason || "—") + " &nbsp; <b>Status:</b> " + pullStatus(p) + " &nbsp; <b>Archives used:</b> " + esc((p.providers || []).join(", ") || "—") + "</p>" +
-        (p.skipped_regions.length ? '<p class="note warn small">Skipped (no monitored farms): ' + esc(p.skipped_regions.join(", ")) + "</p>" : "") +
         "<h3 style=\"font-size:13px;margin:12px 0 6px\">Search parts</h3>" + table([
           { h: "Region", v: function (c) { return esc(REGNAME[c.region] || c.region); } },
           { h: "Window", v: function (c) { return fd(c.start) + " – " + fd(c.end); } },
@@ -580,8 +579,25 @@
           { h: "Cloud", num: true, v: function (s) { return s.cloud_pct == null ? "—" : Math.round(s.cloud_pct) + "%"; } },
           { h: "Status", v: function (s) { return sp(s.status); } },
           { h: "Farms", num: true, v: function (s) { return fn(s.farms_processed); } },
-          { h: "Note", v: function (s) { return '<span class="small">' + esc(s.status_reason || "") + "</span>"; } }], d.scenes) +
-        '<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-close>Close</button></div>');
+          { h: "Note", v: function (s) { return '<span class="small">' + esc(s.status_reason || "") + "</span>"; } },
+          { h: "Raw data", v: function (s) { return '<button class="btn sm" data-raw="' + s.id + '">Files</button>'; } }], d.scenes) +
+        '<div id="pm-raw" style="margin-top:8px"></div>' +
+        '<div class="row" style="justify-content:flex-end;margin-top:12px;gap:8px"><button class="btn" id="pm-csv">Download farm values (CSV)</button><button class="btn" data-close>Close</button></div>',
+        function (m) {
+          m.querySelectorAll("[data-raw]").forEach(function (b) { b.onclick = async function () {
+            var x = await api("GET", "/scenes/" + b.dataset.raw + "/raw");
+            m.querySelector("#pm-raw").innerHTML = '<div class="note small"><b>' + esc(x.item_id) + "</b> (GeoTIFF, one file per band; links expire)<br>" +
+              Object.keys(x.bands).map(function (k) { return '<a href="' + esc(x.bands[k]) + '" target="_blank" rel="noopener noreferrer">' + esc(k) + "</a>"; }).join(" · ") + "</div>";
+          }; });
+          m.querySelector("#pm-csv").onclick = async function () {
+            var rows = await api("GET", "/pulls/" + p.id + "/values");
+            if (!rows.length) { M.toast("No farm values from this pull"); return; }
+            var cols = Object.keys(rows[0]), cell = function (v) { var t = v == null ? "" : String(v); if (/^[=+\-@]/.test(t) && isNaN(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+            var a = document.createElement("a");
+            a.href = URL.createObjectURL(new Blob([[cols.join(",")].concat(rows.map(function (r) { return cols.map(function (c) { return cell(r[c]); }).join(","); })).join("\n")], { type: "text/csv" }));
+            a.download = "pull-" + p.id + "-farm-values.csv"; a.click(); URL.revokeObjectURL(a.href);
+          };
+        });
     }
     function setMode(m) {
       MODE = m; planned = null; document.getElementById("dp-pull").disabled = true; document.getElementById("dp-plan").innerHTML = "";
@@ -605,7 +621,7 @@
           kpi("Images already held", fn(p.images_held), "", "kept, not fetched again") + kpi("Rules after", p.rules_will_run ? "Yes" : "No", "", p.rules_will_run ? "recent window" : "history: store only") + "</div>" +
           table([{ h: "Region", v: function (r) { return esc(r.name); } }, { h: "Farms", num: true, v: function (r) { return fn(r.farms); } },
             { h: "Cloud limit", num: true, v: function (r) { return r.max_cloud_pct + "%"; } }, { h: "Searched up to", v: function (r) { return r.covered_through ? fd(r.covered_through) : "Never"; } },
-            { h: "Held in window", num: true, v: function (r) { return fn(r.images_held); } }, { h: "", v: function (r) { return r.searched ? "" : pill("skipped", ""); } }], p.regions) +
+            { h: "Held in window", num: true, v: function (r) { return fn(r.images_held); } }], p.regions) +
           (p.warnings.length ? '<ul class="note warn small" style="margin:8px 0 0;padding-left:28px">' + p.warnings.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : "") + "</div>";
         document.getElementById("dp-pull").disabled = !p.chunks || !!p.blocked_by;
         msg(p.blocked_by ? "Blocked: pull #" + p.blocked_by + " covers part of this window and is still running." : p.chunks ? "Plan ready. Add a reason, then start." : "Nothing to search.", !!p.blocked_by || !p.chunks);

@@ -429,6 +429,30 @@ next run. [ONBOARDING_A_REGION_AND_CROP.md](ONBOARDING_A_REGION_AND_CROP.md) wal
 
 ---
 
+## 6a. Adding a region, and seeing raw data
+
+**New region** (Regions & crops → Regions → Add region):
+
+1. **Country**: type to search. District and village lists are loaded for India only; for other countries paste the boundary.
+2. **District**: type the name and pick it. The **state** fills by itself.
+3. **Villages** (optional): pick one or more. Leave empty to take the whole district.
+4. The boundary, name and code fill by themselves. Click **Save region**. Images for the last 120 days are then fetched.
+
+Farms registered inside the region are matched to these images automatically. Rule alerts also need a **programme**
+that covers the region. The crop **code** is filled from the crop name.
+
+Boundary data: [geoBoundaries](https://www.geoboundaries.org) India ADM1 (2011, CC BY 2.5 IN), ADM2 (2021, ODbL 1.0),
+ADM5 (2011, ODbL 1.0). These are not official Survey of India boundaries. Some villages have no district (454 of
+649,708) and do not appear in any district's list.
+
+**Raw data.** There is no folder of images: the satellite files stay in the public archive and are read from there.
+
+| You want | Where |
+|---|---|
+| Band files (GeoTIFF) of one image | Pull satellite data → **Open** a pull → **Files** on the image row |
+| Farm values of a pull (CSV) | Same window → **Download farm values (CSV)** |
+| Everything stored | Database tables `scene`, `farm_observation`, `farm_index_stat`, `farm_cell_grid`, `weather_daily` |
+
 ## 7. Satellite data pipeline (runs by itself)
 
 New images are found, processed and turned into work without anyone pressing a button.

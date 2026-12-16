@@ -1,14 +1,12 @@
 """Find new scenes and register them, region by region, anywhere on Earth.
 
-The search area is not the whole region: it is the union of 1-degree grid cells that contain monitored farms, so a
-region the size of a country with farms in three districts searches only those districts. Providers are tried in
+The search area is the whole region and does not depend on farms. Providers are tried in
 configured order; the first that answers wins (automatic failover)."""
 
 import json
 from datetime import date, timedelta
 
-from shapely.geometry import box, mapping, shape
-from shapely.ops import unary_union
+from shapely.geometry import mapping, shape
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -16,11 +14,9 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..jobs.queue import enqueue
 from ..logging import log
-from ..models import Farm, Region, Scene
+from ..models import Region, Scene
 from .collections import get_profile
 from .providers import ProviderError, asset_scaling, get_provider
-
-CELL_DEG = 1.0
 
 
 def _canonical_assets(item, profile, provider: str) -> dict:
@@ -34,19 +30,11 @@ def _canonical_assets(item, profile, provider: str) -> dict:
 
 
 def search_area(session: Session, region: Region):
-    """Union of grid cells holding monitored farms of this region, clipped to the region. None if no farms."""
-    cells = session.execute(
-        select(func.floor(func.ST_X(func.ST_Centroid(Farm.monitor_geom)) / CELL_DEG),
-               func.floor(func.ST_Y(func.ST_Centroid(Farm.monitor_geom)) / CELL_DEG))
-        .where(Farm.monitoring_enabled, Farm.region_code == region.code).distinct()
-    ).all()
-    if not cells:
-        return None
-    grid = unary_union([box(x * CELL_DEG, y * CELL_DEG, (x + 1) * CELL_DEG, (y + 1) * CELL_DEG) for x, y in cells])
-    region_shape = shape(json.loads(session.scalar(select(func.ST_AsGeoJSON(Region.geom))
-                                                   .where(Region.code == region.code))))
-    clipped = grid.intersection(region_shape.buffer(0.05))
-    return clipped if not clipped.is_empty else grid
+    """The whole region, whether or not it has farms yet: a farmer can be registered anywhere, any day, and the
+    images must already be there. Searching stores only image metadata; pixels are read per farm.
+    Simplified (~2 km, grown so nothing is cut off) because archives reject very detailed polygons."""
+    full = shape(json.loads(session.scalar(select(func.ST_AsGeoJSON(Region.geom)).where(Region.code == region.code))))
+    return full.simplify(0.02).buffer(0.02, join_style="mitre")
 
 
 def ingest(session: Session, collection: str, start: date | None = None, end: date | None = None,
@@ -61,9 +49,6 @@ def ingest(session: Session, collection: str, start: date | None = None, end: da
     results = {}
     for region in session.scalars(q):
         area = search_area(session, region)
-        if area is None:
-            results[region.code] = {"skipped": "no monitored farms"}
-            continue
         results[region.code] = _ingest_area(session, profile, collection, area, start, end, region.max_cloud_pct)
     return {"collection": collection, "regions": results,
             "new": sum(r.get("new", 0) for r in results.values())}

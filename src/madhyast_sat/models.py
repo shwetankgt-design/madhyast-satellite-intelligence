@@ -41,7 +41,7 @@ class Base(DeclarativeBase):
 
 class Region(Base):
     """An area the platform monitors: a district, a state, a country, any polygon on Earth.
-    Imagery is searched only where a region has monitored farms."""
+    Imagery is searched over the whole region, with or without farms."""
 
     __tablename__ = "region"
     code: Mapped[str] = mapped_column(String(40), primary_key=True)
@@ -103,6 +103,25 @@ class Programme(Base):
 
 
 # ---------------------------------------------------------------- geography & people
+
+
+class Country(Base):
+    __tablename__ = "country"
+    code: Mapped[str] = mapped_column(String(2), primary_key=True)  # ISO 3166-1 alpha-2
+    name: Mapped[str] = mapped_column(String(120))
+
+
+class GeoArea(Base):
+    """Boundary master: 1 = state, 2 = district, 3 = village. Loaded from open boundary files (see docs)."""
+
+    __tablename__ = "geo_area"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    country: Mapped[str] = mapped_column(ForeignKey("country.code"))
+    level: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(200))
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("geo_area.id", ondelete="CASCADE"), index=True)
+    geom: Mapped[object] = mapped_column(Geometry("MULTIPOLYGON", srid=4326))
+    __table_args__ = (Index("ix_geo_area_lookup", "country", "level", func.lower(text("name"))),)
 
 
 class AdminArea(Base):

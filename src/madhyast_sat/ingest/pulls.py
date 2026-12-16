@@ -77,20 +77,16 @@ def plan(session: Session, collection: str, region_code: str | None, start: date
     regions, warnings = [], []
     for r in _regions(session, collection, region_code):
         farms = session.scalar(select(func.count()).where(Farm.monitoring_enabled, Farm.region_code == r.code))
-        held = session.scalar(select(func.count(func.distinct(Scene.id))).select_from(Scene).join(
-            Farm, func.ST_Intersects(Farm.monitor_geom, Scene.footprint)).where(
-            Scene.collection == collection, Farm.region_code == r.code,
+        held = session.scalar(select(func.count()).select_from(Scene).where(
+            Scene.collection == collection,
+            func.ST_Intersects(Scene.footprint, select(Region.geom).where(Region.code == r.code).scalar_subquery()),
             func.date(Scene.acquired_at).between(start, end)))
         mark = session.get(IngestWatermark, (collection, r.code))
         regions.append({"code": r.code, "name": r.name, "farms": farms or 0, "images_held": held or 0,
                         "max_cloud_pct": max_cloud if max_cloud is not None else r.max_cloud_pct,
-                        "covered_through": mark.covered_through if mark else None,
-                        "searched": bool(farms)})
-        if not farms:
-            warnings.append(f"{r.name}: no monitored farms, it will be skipped")
-    searched = [r for r in regions if r["searched"]]
-    if not searched:
-        warnings.append("nothing to search: no region with monitored farms")
+                        "covered_through": mark.covered_through if mark else None})
+    if not regions:
+        warnings.append(f"nothing to search: no region is enabled for {collection}")
     if too_old_for_live_run(end):
         warnings.append(f"window ends more than {LIVE_RUN_MAX_AGE_DAYS} days ago: images are stored and processed, "
                         "but rules are not run on them (use rule simulation for history)")
@@ -99,7 +95,7 @@ def plan(session: Session, collection: str, region_code: str | None, start: date
         warnings.append(f"pull #{overlap.id} for an overlapping window is still {overlap.status}")
     return {"collection": collection, "region": region_code, "start": start, "end": end, "days": (end - start).days + 1,
             "regions": regions, "windows": [{"start": a, "end": b} for a, b in wins],
-            "chunks": len(wins) * len(searched), "images_held": sum(r["images_held"] for r in regions),
+            "chunks": len(wins) * len(regions), "images_held": sum(r["images_held"] for r in regions),
             "rules_will_run": not too_old_for_live_run(end), "warnings": warnings,
             "blocked_by": overlap.id if overlap else None}
 
@@ -125,19 +121,17 @@ def create_pull(session: Session, *, collection: str, region_code: str | None, s
     if p["blocked_by"]:
         raise Conflict(f"pull #{p['blocked_by']} already covers part of this window and is still running; "
                        "wait for it or cancel it")
-    searched = [r for r in p["regions"] if r["searched"]]
-    if not searched:
-        raise Invalid("nothing to search: no region with monitored farms", details=p["warnings"])
+    if not p["regions"]:
+        raise Invalid(f"nothing to search: no region is enabled for {collection}")
     pull = DataPull(collection=collection, region_code=region_code, start_date=start, end_date=end, mode=mode,
                     trigger=trigger, reason=reason.strip(), requested_by=actor_id, requested_label=actor_label,
                     options={"max_cloud": max_cloud, "auto_process": auto_process, "evaluate_after": evaluate_after},
                     chunks_total=p["chunks"], status="queued",
-                    summary={"regions": [r["code"] for r in searched], "skipped_regions":
-                             [r["code"] for r in p["regions"] if not r["searched"]]})
+                    summary={"regions": [r["code"] for r in p["regions"]]})
     session.add(pull)
     session.flush()
     prio = 10 if trigger == "manual" else 0
-    for r in searched:
+    for r in p["regions"]:
         for a, b in windows(start, end):
             enqueue(session, CHUNK_KIND, {"pull_id": pull.id, "collection": collection, "region": r["code"],
                                           "start": a.isoformat(), "end": b.isoformat()},
@@ -192,9 +186,9 @@ def run_chunk(session: Session, p: dict) -> dict:
     if pull.status == "queued":
         pull.status, pull.started_at = "searching", datetime.now(UTC)
     region = session.get(Region, p["region"])
-    area = search_area(session, region) if region else None
-    if area is None:
-        return {"region": p["region"], "skipped": "no monitored farms"}
+    if region is None:
+        return {"region": p["region"], "skipped": "region was deleted"}
+    area = search_area(session, region)
     start, end = date.fromisoformat(p["start"]), date.fromisoformat(p["end"])
     cloud = pull.options.get("max_cloud")
     res = _ingest_area(session, get_profile(pull.collection), pull.collection, area, start, end,
@@ -280,9 +274,9 @@ def freshness(session: Session) -> list[dict]:
         for col in r.collections:
             m = marks.get((col, r.code))
             lag = (today - m.covered_through).days if m else None
-            state = "no_farms" if not farms else "never" if m is None else \
+            state = "never" if m is None else \
                 "fresh" if lag <= FRESH_DAYS else "aging" if lag <= AGING_DAYS else "stale"
-            out.append({"collection": col, "region": r.code, "region_name": r.name, "farms": farms,
+            out.append({"collection": col, "region": r.code, "region_name": r.name, "farms": farms, 
                         "covered_through": m.covered_through if m else None,
                         "latest_image_at": m.latest_image_at if m else None,
                         "last_success_at": m.last_success_at if m else None, "lag_days": lag, "state": state})
@@ -301,5 +295,5 @@ def serialize(pull: DataPull, detail: dict | None = None) -> dict:
             "chunks_failed": search.get("dead", 0), "found": s.get("found", 0), "new": s.get("new", 0),
             "processed": (s.get("scenes") or {}).get("processed", 0), "process_done": done(process),
             "process_total": sum(process.values()), "process_failed": process.get("dead", 0),
-            "providers": s.get("providers", []), "skipped_regions": s.get("skipped_regions", []),
+            "providers": s.get("providers", []),
             **({"detail": detail} if detail else {})}

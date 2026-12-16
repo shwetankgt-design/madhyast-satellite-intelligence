@@ -10,8 +10,20 @@ from ... import audit
 from ...errors import Conflict, Invalid, NotFound
 from ...ingest import pulls as pull_svc
 from ...ingest.collections import PROFILES, data_bands, get_profile
+from ...ingest.providers import get_provider
 from ...jobs.queue import enqueue
-from ...models import AppUser, AuditLog, DataPull, IndexDefinition, Job, Scene, Schedule
+from ...models import (
+    AppUser,
+    AuditLog,
+    DataPull,
+    Farm,
+    FarmIndexStat,
+    FarmObservation,
+    IndexDefinition,
+    Job,
+    Scene,
+    Schedule,
+)
 from ...processing import expressions
 from ...rules.runner import LIVE_RUN_MAX_AGE_DAYS, too_old_for_live_run
 from ...security import Principal, get_session, permissions_for, require, require_screen, screens_for
@@ -117,6 +129,38 @@ def pull_detail(pull_id: int, session: Session = Depends(get_session),
                                         .order_by(Scene.acquired_at.desc()).limit(200))]
     return pull_svc.serialize(pull, {"chunks": chunks, "scenes": scenes,
                                      "progress": pull_svc.progress(session, pull_id)})
+
+
+@router.get("/pulls/{pull_id}/values", dependencies=PULL_GUARD)
+def pull_values(pull_id: int, session: Session = Depends(get_session),
+                _: Principal = Depends(require("pipeline:run"))):
+    """Raw per-farm values computed from the images this pull brought in (the CSV download)."""
+    pull_svc._get(session, pull_id)
+    q = (select(Farm.external_id, FarmObservation.obs_date, Scene.item_id, Scene.collection, FarmIndexStat)
+         .join(FarmObservation, FarmObservation.farm_id == Farm.id)
+         .join(Scene, Scene.id == FarmObservation.scene_id)
+         .join(FarmIndexStat, FarmIndexStat.observation_id == FarmObservation.id)
+         .where(Scene.pull_id == pull_id).order_by(Farm.external_id, FarmObservation.obs_date).limit(50000))
+    skip = {"observation_id", "farm_id", "obs_date"}
+    return [{"farm": ext, "date": day, "image": item, "satellite": col,
+             **{c.name: getattr(st, c.name) for c in FarmIndexStat.__table__.columns if c.name not in skip}}
+            for ext, day, item, col, st in session.execute(q)]
+
+
+@router.get("/scenes/{scene_id}/raw", dependencies=PULL_GUARD)
+def scene_raw(scene_id: int, session: Session = Depends(get_session),
+              _: Principal = Depends(require("pipeline:run"))):
+    """Download links for one image's band files. Rasters stay in the public archive; links expire."""
+    sc = session.get(Scene, scene_id)
+    if not sc:
+        raise NotFound(f"scene {scene_id} not found")
+    provider = get_provider(sc.provider)
+    try:
+        bands = {band: provider.sign(a["href"], get_profile(sc.collection).provider_collection[sc.provider])
+                 for band, a in sorted(sc.assets.items())}
+    except Exception as e:  # token service unreachable
+        raise Conflict("the image archive did not give a download link; try again") from e
+    return {"item_id": sc.item_id, "provider": sc.provider, "acquired_at": sc.acquired_at, "bands": bands}
 
 
 @router.post("/pulls/{pull_id}/cancel", dependencies=PULL_GUARD)

@@ -1,5 +1,6 @@
 """End-to-end behaviour against a real PostGIS database: governance, alert lifecycle, queue, API security."""
 
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -421,8 +422,8 @@ def test_config_api_and_ingest_search_area(db, world):
 
     # imagery search covers only grid cells with farms, not the whole region
     area = search_area(db, db.get(Region, "shivamogga"))
-    assert area is not None and area.area <= 1.01
-    assert search_area(db, db.get(Region, "kericho")) is None
+    assert area.area >= 1.3 * 1.2  # the whole region, not just where farms are
+    assert search_area(db, db.get(Region, "kericho")).area >= 0.3  # no farms yet: still searched
 
 
 # ---------------------------------------------------------------- field app
@@ -822,3 +823,45 @@ def test_pull_api_needs_reason_and_scheduler_opens_catch_up(db, world, monkeypat
     res = h_ingest(db, {"collection": "sentinel-2-l2a"})
     assert db.get(DataPull, res["pull_id"]).trigger == "schedule"
     assert "skipped" in h_ingest(db, {"collection": "sentinel-2-l2a"})  # one at a time
+
+
+# ---------------------------------------------------------------- boundary master & new regions
+
+def _feature(name, x0, y0, x1, y1):
+    ring = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+    return json.dumps({"type": "Feature", "properties": {"shapeName": name},
+                       "geometry": {"type": "Polygon", "coordinates": [ring]}})
+
+
+def test_boundary_master_new_region_and_raw_values(db, world, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from madhyast_sat import geomaster
+    from madhyast_sat.api.app import create_app
+    from madhyast_sat.models import Country, DataPull
+
+    if not db.get(Country, "IN"):  # truncated between tests
+        db.add(Country(code="IN", name="India"))
+        db.commit()
+    for level, rows in ((1, [_feature("Karnataka", 74, 12, 78, 18)]),
+                        (2, [_feature("Hassan", 75.8, 12.8, 76.4, 13.4)]),
+                        (3, [_feature("Alur", 75.9, 12.9, 76.0, 13.0), _feature("Belur", 76.0, 13.0, 76.1, 13.1)])):
+        f = tmp_path / f"{level}.geojson"
+        f.write_text('{\n"type": "FeatureCollection",\n"features": [\n' + ",\n".join(rows) + "\n]\n}\n")
+        assert geomaster.load(db, "IN", level, f) == {"level": geomaster.LEVELS[level], "loaded": len(rows),
+                                                      "without_parent": 0}
+        db.commit()
+    user(db, "admin-g", ["admin"])
+    db.commit()
+    c = TestClient(create_app())
+    h = {"Authorization": f"Bearer {c.post('/v1/auth/dev-login', json={'subject': 'admin-g'}).json()['token']}"}
+    [d] = c.get("/v1/geo/areas?country=IN&level=2&q=has", headers=h).json()
+    assert d["parent"] == "Karnataka"
+    villages = c.get(f"/v1/geo/areas?country=IN&level=3&parent_id={d['id']}", headers=h).json()
+    geom = c.get("/v1/geo/boundary?" + "&".join(f"ids={v['id']}" for v in villages), headers=h).json()
+    r = c.put("/v1/regions/hassan", headers=h,
+              json={"name": "Hassan", "country": "IN", "geometry": geom, "timezone": "Asia/Kolkata"})
+    assert r.status_code == 200, r.text
+    pull = db.get(DataPull, r.json()["pull_ids"][0])
+    assert pull.region_code == "hassan" and (pull.end_date - pull.start_date).days == 120
+    assert c.get(f"/v1/pulls/{pull.id}/values", headers=h).json() == []

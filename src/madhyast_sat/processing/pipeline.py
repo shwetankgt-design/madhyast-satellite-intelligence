@@ -296,11 +296,11 @@ def _farm_mask(geom, out_transform, shape, edge_buffer_m: float, min_px: int) ->
 
 
 def backfill_farm(session: Session, farm_id: int, days: int = 120) -> dict:
-    """A farm that was just registered or re-walked missed the images already processed. Re-read those images
-    for this farm only, then re-run the rules for it."""
+    """A farm that was just registered or re-walked missed the images already held. Read them for this farm only,
+    then re-run the rules for it. "skipped" is included: those had no farm in them until now."""
     since = datetime.now(UTC) - timedelta(days=days)
     scene_ids = list(session.scalars(
-        select(Scene.id).where(Scene.status == "processed", Scene.acquired_at >= since,
+        select(Scene.id).where(Scene.status.in_(("discovered", "processed", "skipped")), Scene.acquired_at >= since,
                                func.ST_Intersects(Scene.footprint, select(Farm.monitor_geom)
                                                   .where(Farm.id == farm_id).scalar_subquery()))
         .order_by(Scene.acquired_at)))
