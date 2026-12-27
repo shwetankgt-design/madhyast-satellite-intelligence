@@ -895,6 +895,7 @@ def test_outlook_volumes_and_buyer_api(db, world):
     assert b["normal_source"] == "reported" and b["low"] == round(b["expected"] * 0.85, 2)
     assert c["normal"] == 20 and c["normal_source"] == "reported_implausible"
     assert c["low"] == round(c["expected"] * 0.77, 2)  # one evidence gap widens the range
+    assert [x["survey_yield"] for x in (a, b, c)] == [None, 30, 500]  # shown as reported, even when not used
     assert out["registered"] == [{"crop": "arecanut", "farms": 3, "normal": 70}]
 
     cl = TestClient(create_app())

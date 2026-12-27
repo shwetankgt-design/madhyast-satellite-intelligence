@@ -240,6 +240,9 @@ time.
 - **Plan a purchase**: type the quintals needed; the page lists the villages, taluks or societies that cover it, using
   low estimates only.
 - **Crop strength against last year**, **harvest timing**, **supply map and table**, and **who the farmers sell to today**.
+- **Farms behind the forecast**: each farm's **survey yield, last season** (processed quintals the farmer reported) next to
+  the **expected** volume, and the difference. The forecast starts from the survey yield, so the difference shows this
+  season's crop condition; it is not an independent check. "Survey too high for area" means the forecast used area instead.
 - **Download (CSV)**: the farms in the current filter. The page, its API and the file carry farm IDs, never farmer names,
   and positions rounded to about 1 km.
 

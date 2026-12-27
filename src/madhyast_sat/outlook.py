@@ -108,6 +108,7 @@ def outlook(session: Session, programme: str | None = None, farm_ids: list[int] 
             "farm_id": r["farm_id"], "external_id": r["external_id"], "crop": r["crop"], "region": r["region"],
             "taluk": r["taluk"], "village": r["village"], "society": r["organisation"], "area_ha": r["area_ha"],
             "form": {"P": "processed", "R": "raw"}.get(attrs.get("sale_type")), "channel": attrs.get("channel"),
+            "survey_yield": attrs.get("yield_qtl"),  # processed yield last season, as the farmer reported it
             "normal": round(normal, 2), "normal_source": source, "season_change": season, "readiness": ready,
             "issue": r["issue"], "status": r["status"], "obs_date": r["obs_date"], "evidence": evidence,
             "confidence": "high" if gaps <= 1 else "medium" if gaps == 2 else "low",

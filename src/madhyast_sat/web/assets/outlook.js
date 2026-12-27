@@ -14,6 +14,8 @@
   function of(rows, ready) { return rows.filter(function (r) { return r.readiness === ready; }); }
   function pct(x) { var p = Math.round(x * 100); return (p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p) + "%"; }
   function vol(q) { return fn(Math.round(q)); }
+  function versus(r) { return r.expected != null && r.survey_yield ? r.expected - r.survey_yield : null; }
+  function qd(x) { var t = fn(Math.abs(x), 1); return (t === "0" || t === "0.0" ? "" : x > 0 ? "+" : "−") + t; }
   function nf(n) { return fn(n) + (n === 1 ? " farm" : " farms"); }
   function sw(c) { return '<i class="sw" style="background:var(' + c + ')"></i>'; }
   function place(r, by) { return r[by] || (by === "society" ? NO_SOCIETY : "Not recorded"); }
@@ -172,16 +174,27 @@
         '<p class="small muted" style="margin:8px 0 0">* Most raw sellers did not report a yield. Their volume is estimated from farm area and shown as processed equivalent.</p>';
     }
 
+    function compared(fs) {
+      var has = fs.filter(function (r) { return versus(r) != null; }), ok = has.filter(function (r) { return r.normal_source === "reported"; }), odd = has.length - ok.length;
+      var s = sum(ok, "survey_yield"), e = sum(ok, "expected");
+      if (!has.length) return "";
+      return '<p class="small muted" style="margin:10px 0 0">' + (ok.length ? "<b>Survey against forecast, " + nf(ok.length) + ":</b> " + vol(s) + " quintals reported for last season, " + vol(e) + " expected now (" + pct(e / s - 1) + "). " : "") +
+        (odd ? nf(odd) + " reported more than the farm area can plausibly give, so the forecast uses area instead and this total leaves them out. " : "") +
+        "The forecast starts from the survey yield, so the difference shows this season’s crop condition. It does not prove that either figure is right.</p>";
+    }
+
     function farms(rows) {
       var ord = { secure: 0, inspect: 1, at_risk: 2, unconfirmed: 3 }, fs = rows.filter(function (r) { return !S.ready || r.readiness === S.ready; })
         .sort(function (a, b) { return ord[a.readiness] - ord[b.readiness] || (b.expected || 0) - (a.expected || 0); });
       document.getElementById("ol-farms-sub").textContent = nf(fs.length) + (S.ready ? ", " + READY[S.ready].label.toLowerCase() : "") + ". Select a farm to open its plot intelligence.";
       document.getElementById("ol-farms").innerHTML = table([{ h: "Farm", v: function (r) { return '<span class="mono">' + esc(r.external_id) + '</span><div class="small muted">' + esc([r.village, r.taluk].filter(Boolean).join(", ") || "—") + "</div>"; } },
-        { h: "Expected", num: true, v: function (r) { return r.expected == null ? "—" : "<b>" + fn(r.expected, 1) + "</b>"; } }, { h: "Range", num: true, v: function (r) { return r.expected == null ? "—" : fn(r.low, 1) + "–" + fn(r.high, 1); } },
+        { h: "Survey yield, last season", num: true, v: function (r) { return r.survey_yield == null ? '<span class="small muted">Not reported</span>' : fn(r.survey_yield, 1); } },
+        { h: "Expected", num: true, v: function (r) { return r.expected == null ? "—" : "<b>" + fn(r.expected, 1) + "</b>"; } },
+        { h: "Expected vs survey", num: true, v: function (r) { var x = versus(r); return x == null ? "—" : qd(x) + '<div class="small muted">' + (r.normal_source === "reported_implausible" ? "Survey too high for area" : pct(r.expected / r.survey_yield - 1)) + "</div>"; } }, { h: "Range", num: true, v: function (r) { return r.expected == null ? "—" : '<span style="white-space:nowrap">' + fn(r.low, 1) + "–" + fn(r.high, 1) + "</span>"; } },
         { h: "What to do", v: function (r) { return pill(READY[r.readiness].act, READY[r.readiness].kind); } }, { h: "Why", v: function (r) { return '<span class="small">' + esc(why(r)) + "</span>"; } },
         { h: "Confidence", v: function (r) { return r.expected == null ? "—" : r.confidence[0].toUpperCase() + r.confidence.slice(1); } }, { h: "Last clear image", v: function (r) { return fd(r.obs_date); } }],
         S.all ? fs : fs.slice(0, 15), M.canScreen("plot") ? function (r) { return 'data-go="#/plot/' + r.farm_id + '"'; } : null) +
-        (fs.length > 15 && !S.all ? '<button class="btn" id="ol-all" style="margin-top:10px">Show all ' + fs.length + " farms</button>" : "");
+        compared(fs) + (fs.length > 15 && !S.all ? '<button class="btn" id="ol-all" style="margin-top:10px">Show all ' + fs.length + " farms</button>" : "");
       C.bindRowLinks(document.getElementById("ol-farms"));
       var b = document.getElementById("ol-all"); if (b) b.onclick = function () { S.all = true; farms(rows); };
     }
@@ -207,7 +220,7 @@
     document.getElementById("ol-risky").onchange = function (e) { S.risky = e.target.checked; plan(base()); };
     document.getElementById("ol-csv").onclick = function () {
       var rows = base().filter(function (r) { return !S.ready || r.readiness === S.ready; }).map(function (r) {
-        return { farm_id: r.external_id, village: r.village, taluk: r.taluk, society: r.society, sold_as: r.form, sells_to: r.channel, normal_quintals: r.normal, expected_quintals: r.expected, low_quintals: r.low, high_quintals: r.high,
+        return { farm_id: r.external_id, village: r.village, taluk: r.taluk, society: r.society, sold_as: r.form, sells_to: r.channel, survey_yield_last_season_quintals: r.survey_yield, normal_quintals: r.normal, expected_quintals: r.expected, expected_minus_survey_quintals: versus(r) == null ? null : +versus(r).toFixed(2), low_quintals: r.low, high_quintals: r.high,
           readiness: READY[r.readiness].label, action: READY[r.readiness].act, reason: why(r), confidence: r.confidence, last_clear_image: r.obs_date, forecast_date: d.as_of };
       });
       if (!rows.length) { M.toast("No farms in this selection"); return; }
