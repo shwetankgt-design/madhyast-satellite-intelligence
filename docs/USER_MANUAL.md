@@ -86,13 +86,13 @@ first tab, and the server refuses its data (403).
 | Role | Console tabs |
 |---|---|
 | Admin | All |
-| Agronomy Lead | Today, Coverage, Farmers, Farm registry, Exceptions, Command centre, Plot, Imagery pipeline, Workflow board, Field and farmer app, Rule calibration, Requirements |
-| FPO manager | Today, Farmers, Exceptions, Command centre, Plot, Workflow board |
-| Analyst | Today, Farmers, Exceptions, Command centre, Plot, Imagery pipeline, Pull satellite data, Rule calibration, Rule engine |
+| Agronomy Lead | Today, Coverage, Farmers, Farm registry, Exceptions, Command centre, Plot, Production outlook, Imagery pipeline, Workflow board, Field and farmer app, Rule calibration, Requirements |
+| FPO manager | Today, Farmers, Exceptions, Command centre, Plot, Production outlook, Workflow board |
+| Analyst | Today, Farmers, Exceptions, Command centre, Plot, Production outlook, Imagery pipeline, Pull satellite data, Rule calibration, Rule engine |
 | Rule author, Rule approver | Rule engine, Rule calibration |
 | Data Manager | Coverage, Farmers, Farm registry |
 | Field officer (LRP) | Workflow board (own tasks), plus the field app |
-| Viewer | Today, Farmers, Exceptions, Command centre, Plot |
+| Viewer | Today, Farmers, Exceptions, Command centre, Plot, Production outlook |
 
 A user with several roles gets all of their tabs. The list is `ROLE_SCREENS` in `security.py`.
 
@@ -222,6 +222,37 @@ time.
 - Plot-level quality on the last pass (usable ≥ 70% clear pixels, partial 30–70%, cloudy < 30%).
 - AOI masks by admin level, archive, jobs and schedules.
 - Buttons: **Search new images** (queues a real Sentinel search) and **Run rules now**.
+
+### 3.3a Buy
+
+**Production outlook (`#/outlook`)**: the plot intelligence signals turned into volumes a buyer can plan on.
+
+- **Expected this harvest**: low, expected and high volume in quintals, against a normal season.
+- **Readiness**: click a tile to list its farms.
+
+  | Readiness | Meaning | What to do |
+  |---|---|---|
+  | Ready to plan | Healthy, and less than 10% weaker than last year | Commit up to the low estimate |
+  | Check first | Farm status Monitor, 10% or more weaker than last year, or no similar farms to compare with | Visit, then buy |
+  | At risk | Farm status Act | Do not commit |
+  | Not confirmed | No crop canopy at the recorded location, or no clear image | Left out of the forecast |
+
+- **Plan a purchase**: type the quintals needed; the page lists the villages, taluks or societies that cover it, using
+  low estimates only.
+- **Crop strength against last year**, **harvest timing**, **supply map and table**, and **who the farmers sell to today**.
+- **Download (CSV)**: the farms in the current filter. The page, its API and the file carry farm IDs, never farmer names,
+  and positions rounded to about 1 km.
+
+How the forecast is made: `normal volume × (1 + season change + stress allowance)`.
+
+- Normal volume: the yield reported in the survey, or area × the crop's benchmark (`yield_qtl_per_ha` in the crop profile)
+  when none was reported or it is over 2.5 times the benchmark.
+- Season change: NDVI and NDRE of the last 60 days against the same weeks last year on the same farm, limited to −20% / +5%.
+- Stress allowance: −5% for status Monitor, −15% for Act.
+- Range: ±15%, plus 8 points for each missing item (walked boundary, reported yield, image in the last 30 days, last year's images).
+
+These percentages are expert assumptions (`ASSUMPTIONS` in `outlook.py`). They are **not calibrated** against weighed
+harvests, so use the forecast as a guide and not as a contract quantity. It covers only farms the satellite can locate.
 
 ### 3.4 Act
 

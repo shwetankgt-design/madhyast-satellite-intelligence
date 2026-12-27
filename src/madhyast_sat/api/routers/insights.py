@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Text, cast, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from ... import insights, plot, scope, workflow
+from ... import insights, outlook, plot, scope, workflow
 from ...config import get_settings
 from ...errors import Invalid
 from ...media import signed_url
@@ -58,6 +58,13 @@ def exceptions(programme: str | None = None, taluk: str | None = None, society: 
     out = insights.exceptions(session, programme, taluk, society, issue, top, ids)
     out["crop_verification"] = insights.crop_verification(insights.farm_health(session, programme, ids), session)
     return out
+
+
+@router.get("/outlook", dependencies=[Depends(require_screen("outlook"))])
+def production_outlook(programme: str | None = None, session: Session = Depends(get_session),
+                       p: Principal = Depends(require("farms:read"))):
+    """Buyer view: expected volume, range and buying readiness per farm. Carries no farmer names or exact locations."""
+    return outlook.outlook(session, programme, scope.farm_ids(session, p))
 
 
 @router.get("/coverage", dependencies=[Depends(require_screen("coverage"))])

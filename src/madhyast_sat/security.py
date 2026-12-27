@@ -43,15 +43,16 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
 # "*" = every tab. The console hides everything else and refuses to open it by address.
 ROLE_SCREENS: dict[str, list[str]] = {
     "admin": ["*"],
-    "agronomist": ["today", "coverage", "farmers", "registry", "exceptions", "command", "plot", "workflow",
+    "agronomist": ["today", "coverage", "farmers", "registry", "exceptions", "command", "plot", "outlook", "workflow",
                    "field-preview", "calibration", "requirements", "pipeline"],
-    "fpo_manager": ["today", "farmers", "exceptions", "command", "plot", "workflow"],
-    "analyst": ["today", "farmers", "exceptions", "command", "plot", "pipeline", "datapull", "calibration", "rules"],
+    "fpo_manager": ["today", "farmers", "exceptions", "command", "plot", "outlook", "workflow"],
+    "analyst": ["today", "farmers", "exceptions", "command", "plot", "outlook", "pipeline", "datapull",
+                "calibration", "rules"],
     "rule_author": ["rules", "calibration"],
     "rule_approver": ["rules", "calibration"],
     "data_manager": ["coverage", "farmers", "registry"],
     "field_officer": ["workflow"],
-    "viewer": ["today", "farmers", "exceptions", "command", "plot"],
+    "viewer": ["today", "farmers", "exceptions", "command", "plot", "outlook"],
 }
 
 

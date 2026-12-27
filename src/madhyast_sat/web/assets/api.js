@@ -166,6 +166,14 @@
     return close;
   }
 
-  window.M = { isApp: IS_APP, url: url, base: base, api: api, esc: esc, toast: toast, store: store, logout: logout, can: can, canScreen: canScreen, screens: screens, renderLogin: renderLogin,
+  // Download rows as CSV; text starting with = + - @ is quoted so a spreadsheet does not run it as a formula.
+  function csv(name, rows) {
+    var cols = Object.keys(rows[0]), cell = function (v) { var t = v == null ? "" : String(v); if (/^[=+\-@]/.test(t) && isNaN(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + [cols.join(",")].concat(rows.map(function (r) { return cols.map(function (c) { return cell(r[c]); }).join(","); })).join("\n")], { type: "text/csv" }));
+    a.download = name; a.click(); URL.revokeObjectURL(a.href);
+  }
+
+  window.M = { csv: csv, isApp: IS_APP, url: url, base: base, api: api, esc: esc, toast: toast, store: store, logout: logout, can: can, canScreen: canScreen, screens: screens, renderLogin: renderLogin,
     fmtDate: fmtDate, fmtTime: fmtTime, fmtNum: fmtNum, modal: modal, get session() { return session; } };
 })();

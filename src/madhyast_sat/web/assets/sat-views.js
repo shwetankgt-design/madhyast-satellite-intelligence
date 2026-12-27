@@ -628,10 +628,7 @@
           m.querySelector("#pm-csv").onclick = async function () {
             var rows = await api("GET", "/pulls/" + p.id + "/values");
             if (!rows.length) { M.toast("No farm values from this pull"); return; }
-            var cols = Object.keys(rows[0]), cell = function (v) { var t = v == null ? "" : String(v); if (/^[=+\-@]/.test(t) && isNaN(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
-            var a = document.createElement("a");
-            a.href = URL.createObjectURL(new Blob([[cols.join(",")].concat(rows.map(function (r) { return cols.map(function (c) { return cell(r[c]); }).join(","); })).join("\n")], { type: "text/csv" }));
-            a.download = "pull-" + p.id + "-farm-values.csv"; a.click(); URL.revokeObjectURL(a.href);
+            M.csv("pull-" + p.id + "-farm-values.csv", rows);
           };
         });
     }

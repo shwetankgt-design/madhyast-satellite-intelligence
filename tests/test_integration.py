@@ -865,3 +865,63 @@ def test_boundary_master_new_region_and_raw_values(db, world, tmp_path):
     pull = db.get(DataPull, r.json()["pull_ids"][0])
     assert pull.region_code == "hassan" and (pull.end_date - pull.start_date).days == 120
     assert c.get(f"/v1/pulls/{pull.id}/values", headers=h).json() == []
+
+
+def test_outlook_volumes_and_buyer_api(db, world):
+    from fastapi.testclient import TestClient
+
+    from madhyast_sat import outlook
+    from madhyast_sat.api.app import create_app
+
+    # farm 0 lost canopy against last year, farm 1 is unchanged with a reported yield, farm 2 has an impossible yield
+    for f, attrs in zip(world["farms"], [{}, {"yield_qtl": 30, "sale_type": "P"}, {"yield_qtl": 500}], strict=True):
+        f.area_ha, f.attrs = 1.0, attrs
+    for back, vals in ((365, (0.45, 0.40, 0.40)), (375, (0.45, 0.40, 0.41))):
+        sc = Scene(provider="test", collection="sentinel-2-l2a", item_id=f"LY{back}",
+                   acquired_at=datetime.combine(AS_OF - timedelta(days=back), datetime.min.time(), UTC),
+                   footprint="SRID=4326;POLYGON((74 13,76 13,76 15,74 15,74 13))", assets={})
+        db.add(sc)
+        db.flush()
+        for f, v in zip(world["farms"], vals, strict=True):
+            add_obs(db, f, sc, AS_OF - timedelta(days=back), v)
+    user(db, "buyer-view", ["viewer"])
+    user(db, "fpo-far", ["fpo_manager"], areas=["Thirthahalli"])
+    db.commit()
+    out = outlook.outlook(db, as_of=AS_OF)
+    a, b, c = (next(x for x in out["farms"] if x["farm_id"] == f.id) for f in world["farms"])
+    assert a["normal"] == 20 and a["normal_source"] == "benchmark" and a["season_change"] < -0.2
+    assert a["readiness"] != "secure" and a["change"] == -0.2 and a["expected"] == 16  # fall capped at 20%
+    assert b["season_change"] == 0 and b["expected"] == round(30 * (1 + b["change"]), 2) and b["confidence"] == "high"
+    assert b["normal_source"] == "reported" and b["low"] == round(b["expected"] * 0.85, 2)
+    assert c["normal"] == 20 and c["normal_source"] == "reported_implausible"
+    assert c["low"] == round(c["expected"] * 0.77, 2)  # one evidence gap widens the range
+    assert out["registered"] == [{"crop": "arecanut", "farms": 3, "normal": 70}]
+
+    cl = TestClient(create_app())
+
+    def get(sub):
+        t = cl.post("/v1/auth/dev-login", json={"subject": sub}).json()["token"]
+        return cl.get("/v1/outlook", headers={"Authorization": f"Bearer {t}"})
+
+    r = get("buyer-view")
+    assert r.status_code == 200 and len(r.json()["farms"]) == 3 and "Farmer 1" not in r.text  # no farmer names
+    assert get("fpo-far").json()["farms"] == [] and get("lrp-sagar").status_code == 403
+
+
+def test_outlook_rules():
+    from madhyast_sat.outlook import estimate, harvest_window, readiness
+
+    assert readiness("Healthy", True, True, 0.0) == "unconfirmed" == readiness("None", False, False, None)
+    assert readiness("Act", False, True, 0.0) == "at_risk"
+    assert readiness("Healthy", False, True, -0.12) == "inspect" == readiness("None", False, True, None)
+    assert readiness("Healthy", False, True, None) == "secure"
+    assert estimate(10, None, "unconfirmed", "None", 0)["expected"] is None
+    assert estimate(100, 0.4, "secure", "Healthy", 0) == {"expected": 105.0, "low": 89.25, "high": 120.75,
+                                                         "change": 0.05}
+    assert estimate(100, -0.5, "at_risk", "Act", 0)["change"] == -0.35 and \
+        estimate(100, None, "inspect", "None", 2)["expected"] == 100  # no comparison group is not stress
+    cal = [{"name": "harvest", "start": "11-01", "end": "02-28"}]
+    w = harvest_window(cal, date(2027, 1, 15))
+    assert w["start"] == date(2026, 11, 1) and w["end"] == date(2027, 2, 28) and w["started"]
+    assert harvest_window(cal, date(2026, 3, 1))["days_to_start"] == 245
+    assert harvest_window([], date(2026, 3, 1)) is None

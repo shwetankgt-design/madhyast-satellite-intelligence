@@ -14,6 +14,7 @@
     rules: '<path d="M4 6h16M4 12h10M4 18h7M17 15l2 2 4-4"/>',
     config: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     ops: '<path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/>',
+    supply: '<path d="M3 20h18M6 16v-5M11 16V7M16 16v-7M20 5l-4 4-5-4-6 4"/>',
     field: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
   };
   function icon(n) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + ICON[n] + "</svg>"; }
@@ -30,6 +31,7 @@
     { id: "plot", label: "Plot intelligence", icon: "map", sec: "Monitor" },
     { id: "pipeline", label: "Imagery pipeline", icon: "ops", sec: "Monitor", perm: "scenes:read" },
     { id: "datapull", label: "Pull satellite data", icon: "ops", sec: "Monitor", perm: "pipeline:run" },
+    { id: "outlook", label: "Production outlook", icon: "supply", sec: "Buy" },
     { id: "workflow", label: "Workflow board", icon: "rules", sec: "Act" },
     { id: "field-preview", label: "Field & farmer app", icon: "field", sec: "Act" },
     { id: "rules", label: "Rule engine", icon: "rules", sec: "Govern", perm: "rules:read" },
