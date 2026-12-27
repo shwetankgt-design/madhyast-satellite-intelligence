@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..media import signed_url
-from ..models import Alert, Farm, RuleSet
+from ..models import Alert, Farm, RuleSet, Society
 
 
 def geojson(session: Session, geom) -> dict | None:
@@ -25,8 +25,11 @@ def farm_summary(f: Farm) -> dict:
 
 
 def farm_detail(session: Session, f: Farm) -> dict:
+    fr = f.farmer
+    society = session.scalar(select(Society.name).where(Society.id == fr.society_id)) if fr and fr.society_id else None
     return {
         **farm_summary(f),
+        "farmer_gender": fr.gender if fr else None, "farmer_age": fr.age if fr else None, "society": society,
         "survey_status": f.survey_status, "irrigation_source": f.irrigation_source, "attrs": f.attrs,
         "boundary_source": f.boundary_source, "boundary_vertices": f.boundary_vertices,
         "boundary_issues": f.boundary_issues, "boundary_area_ha": f.boundary_area_ha,

@@ -315,14 +315,34 @@
     v.innerHTML = head("Monitor · orchard block · <span class='mono'>" + esc(farm.external_id) + "</span>", farm.farmer + " · " + (farm.crop || ""),
       esc(C.adminText(farm.admin)) + " · " + (farm.area_ha ? (farm.area_ha / 0.4047).toFixed(2) + " acres declared" : "") + " · " + esc(farm.monitor_tier === "polygon" ? "walked boundary" : farm.monitor_tier === "pin" ? "GPS point only (estimated footprint)" : "not monitored"),
       ["FR-SAT-05", "FR-SAT-06", "FR-SAT-07", "FR-SAT-08", "FR-SAT-10", "FR-SAT-16", "X-03", "X-04", "X-07"],
-      '<select id="pi-farm" style="max-width:300px">' + all.map(function (r) { return '<option value="' + r.farm_id + '"' + (String(r.farm_id) === String(farmId) ? " selected" : "") + ">" + esc(r.farmer + " · " + r.external_id) + "</option>"; }).join("") + "</select>" +
-      '<a class="btn" href="#/registry">Survey record</a>' + (M.can("farms:write") ? '<a class="btn" href="/field#edit=' + encodeURIComponent(farm.external_id) + '" target="_blank" rel="noopener">Re-walk boundary</a>' : "")) +
+      '<input id="pi-farm" list="pi-farms" style="max-width:300px" autocomplete="off" aria-label="Search farmer by name or ID" placeholder="Search farmer name or ID" value="' + esc(farm.farmer + " · " + farm.external_id) + '">' +
+      '<datalist id="pi-farms">' + all.map(function (r) { return '<option value="' + esc(r.farmer + " · " + r.external_id) + '"></option>'; }).join("") + "</datalist>" +
+      '<button class="btn" id="pi-survey">Survey record</button>' + (M.can("farms:write") ? '<a class="btn" href="/field#edit=' + encodeURIComponent(farm.external_id) + '" target="_blank" rel="noopener">Re-walk boundary</a>' : "")) +
       help("How to read this screen", [["Farmer labels", "The five plain labels the farmer sees, each with a status. The small line shows the index behind it and how far it is from similar farms."],
         ["Intra-plot map", "Each square is a real 10 m × 10 m Sentinel-2 cell. Zone status shows the problem type, Index value the raw number, Change what moved since the previous image."],
         ["Plot statistics", "Mean, min, max and SD across the plot's cells. z own vs this farm's past seasons (after one season); z peers vs similar farms on the same image."],
         ["Season trend", "One point per image; hollow = partly cloudy. Grey band = similar farms; diamonds = radar estimates. Weekly rainfall below."]]) +
       '<div id="pi-body"><div class="empty">Loading plot…</div></div>';
-    document.getElementById("pi-farm").onchange = function (e) { location.hash = "#/plot/" + e.target.value; };
+    var pick = document.getElementById("pi-farm");
+    pick.onfocus = function () { pick.select(); };
+    pick.onchange = function () { // typed or chosen: match "name · ID", else any unique name / ID fragment
+      var q = pick.value.trim().toLowerCase(), hit = all.filter(function (r) { return (r.farmer + " · " + r.external_id).toLowerCase() === q; });
+      if (!hit.length) hit = all.filter(function (r) { return (r.farmer + " " + r.external_id).toLowerCase().indexOf(q) >= 0; });
+      if (hit.length === 1) location.hash = "#/plot/" + hit[0].farm_id;
+      else { M.toast(hit.length ? "Several farmers match. Keep typing, then pick one from the list." : "No farmer found with that name or ID."); pick.value = farm.farmer + " · " + farm.external_id; }
+    };
+    document.getElementById("pi-survey").onclick = function () {
+      var a = farm.attrs || {}, yn = function (x) { return x ? "Yes" : "No"; };
+      var rows = [["Farmer", farm.farmer], ["Farmer ID", farm.external_id], ["Gender / age", [farm.farmer_gender, farm.farmer_age].filter(Boolean).join(" / ") || "—"], ["Society", farm.society || "—"],
+        ["Village / taluk / district", C.adminText(farm.admin) || "—"], ["Crop", farm.crop || "—"], ["Declared area", farm.area_ha ? (farm.area_ha / 0.4047).toFixed(2) + " acres" : "—"],
+        ["Trees (plants)", farm.plants != null ? fn(farm.plants) : "—"], ["Intercrops", (farm.intercrops || []).join(", ") || "None"], ["Irrigation", farm.irrigation_source || "None recorded"],
+        ["Soil tested", yn(a.soil_tested)], ["Insured", yn(a.insured)], ["KCC", yn(a.kcc)], ["Credit", yn(a.credit)], ["PM-Kisan", yn(a.pm_kisan)],
+        ["Sells", { P: "Processed areca", R: "Raw areca" }[a.sale_type] || a.sale_type || "—"], ["Channel", a.channel || "—"], ["Yield", a.yield_qtl != null ? a.yield_qtl + " quintals" : "—"],
+        ["Challenges", (a.challenges || []).join(", ") || "—"], ["Survey status", farm.survey_status === "submitted" ? "Complete" : "Incomplete (revisit)"],
+        ["Monitoring", farm.monitor_tier === "polygon" ? "Walked boundary" : farm.monitor_tier === "pin" ? "GPS point only" : "Not monitored"], ["GPS quality", farm.gps_quality || "—"]];
+      M.modal("<h2>Survey record · " + esc(farm.farmer) + '</h2><dl class="kv">' + rows.map(function (r) { return "<dt>" + esc(r[0]) + "</dt><dd>" + esc(r[1]) + "</dd>"; }).join("") + "</dl>" +
+        '<div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn primary" data-close>Close</button></div>');
+    };
     var body = document.getElementById("pi-body"), map = null, gridLayer = null, boundaryLayer = null, pi = null;
 
     async function load() {
