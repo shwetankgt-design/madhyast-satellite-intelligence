@@ -242,3 +242,4 @@ td .mono, td.mono { white-space: nowrap; }
 .ol-time { position: relative; height: 12px; border-radius: 6px; background: var(--line-2); overflow: hidden; margin: 14px 0 6px; } .ol-time i { display: block; height: 100%; background: var(--brand); }
 @media (max-width: 1100px) { .ol-hero { grid-template-columns: 1fr; } .ol-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .ol-hero { padding: 16px; } .ol-hero .big { font-size: 36px; } .ol-tile { padding: 10px 12px; } .ol-tile .v { font-size: 21px; } }
+.ol-why { font: inherit; font-weight: 700; color: var(--brand); background: none; border: 0; padding: 4px 0 4px 10px; margin: -4px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; font-variant-numeric: tabular-nums; }

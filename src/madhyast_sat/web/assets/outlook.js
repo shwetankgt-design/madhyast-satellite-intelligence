@@ -174,6 +174,33 @@
         '<p class="small muted" style="margin:8px 0 0">* Most raw sellers did not report a yield. Their volume is estimated from farm area and shown as processed equivalent.</p>';
     }
 
+    // The same steps as outlook.py estimate(), written out for one farm.
+    function working(r) {
+      var p1 = function (x) { return (x > 0 ? "+" : x < 0 ? "−" : "") + fn(Math.abs(x) * 100, 1) + "%"; };
+      var bench = crop().benchmark, area = fn(r.area_ha, 3) + " ha × " + bench + " quintals per hectare", season = r.season_change;
+      var applied = Math.min(A.season_cap[1], Math.max(A.season_cap[0], season || 0)), stress = A.stress[r.status] || 0;
+      var names = { boundary: "walked boundary", "yield": "usable survey yield", image: "clear image in the last " + A.fresh_days + " days", last_year: "images from last year" };
+      var gaps = Object.keys(names).filter(function (k) { return !r.evidence[k]; }), spread = A.range_base + A.range_per_gap * gaps.length;
+      return [
+        ["Starting volume", r.normal_source === "reported" ? "Yield the farmer reported for last season." :
+          r.normal_source === "reported_implausible" ? "The survey says " + fn(r.survey_yield, 1) + " quintals, more than " + A.max_yield_factor + " times the benchmark for this area. Area is used instead: " + area + "." :
+          "No yield in the survey, so area is used: " + area + ".", fn(r.normal, 1)],
+        ["Season change", season == null ? "Not enough clear images in both years, so no change is applied." :
+          "Crop strength is " + p1(season) + " on the same weeks last year." + (applied !== season ? " Counted as " + p1(applied) + ", the limit." : ""), qd(r.normal * applied)],
+        ["Stress allowance", stress ? p1(stress) + ": " + (r.status === "Act" ? "strong stress signal" : "weaker than similar farms on the same image") + "." :
+          r.status === "None" ? "None applied: no similar farms to compare with." : "None: in line with similar farms.", qd(r.normal * stress)],
+        ["Expected", fn(r.normal, 1) + " quintals " + (r.change ? p1(r.change) : "with no change"), fn(r.expected, 1)],
+        ["Range", "±" + Math.round(spread * 100) + "%: " + Math.round(A.range_base * 100) + "% for every farm" + (gaps.length ? ", plus " + Math.round(A.range_per_gap * 100) + "% for each missing item (" + gaps.map(function (k) { return names[k]; }).join(", ") + ")" : "") + ".", fn(r.low, 1) + "–" + fn(r.high, 1)],
+      ];
+    }
+    function explain(r) {
+      M.modal("<h2>How the expected volume was worked out</h2><p class=\"small muted\" style=\"margin:0\">" + esc([r.external_id, r.village, r.taluk].filter(Boolean).join(" · ")) + "</p>" +
+        table([{ h: "Step", v: function (w) { return "<b>" + esc(w[0]) + "</b>"; } }, { h: "How", v: function (w) { return '<span class="small">' + esc(w[1]) + "</span>"; } },
+          { h: "Quintals", num: true, v: function (w) { return '<span style="white-space:nowrap">' + (w[0] === "Expected" ? "<b>" + w[2] + "</b>" : w[2]) + "</span>"; } }], working(r)) +
+        '<p class="small muted" style="margin:0">The percentages are expert assumptions, not yet checked against weighed harvests. Quintals are rounded, so steps can differ by 0.1.</p>' +
+        '<div class="row" style="justify-content:flex-end"><button class="btn primary" data-close>Close</button></div>', function (m) { m.querySelector("[data-close]").focus(); });
+    }
+
     function compared(fs) {
       var has = fs.filter(function (r) { return versus(r) != null; }), ok = has.filter(function (r) { return r.normal_source === "reported"; }), odd = has.length - ok.length;
       var s = sum(ok, "survey_yield"), e = sum(ok, "expected");
@@ -186,16 +213,19 @@
     function farms(rows) {
       var ord = { secure: 0, inspect: 1, at_risk: 2, unconfirmed: 3 }, fs = rows.filter(function (r) { return !S.ready || r.readiness === S.ready; })
         .sort(function (a, b) { return ord[a.readiness] - ord[b.readiness] || (b.expected || 0) - (a.expected || 0); });
-      document.getElementById("ol-farms-sub").textContent = nf(fs.length) + (S.ready ? ", " + READY[S.ready].label.toLowerCase() : "") + ". Select a farm to open its plot intelligence.";
+      document.getElementById("ol-farms-sub").textContent = nf(fs.length) + (S.ready ? ", " + READY[S.ready].label.toLowerCase() : "") + ". Select an expected volume to see how it was worked out, or a farm to open its plot intelligence.";
       document.getElementById("ol-farms").innerHTML = table([{ h: "Farm", v: function (r) { return '<span class="mono">' + esc(r.external_id) + '</span><div class="small muted">' + esc([r.village, r.taluk].filter(Boolean).join(", ") || "—") + "</div>"; } },
         { h: "Survey yield, last season", num: true, v: function (r) { return r.survey_yield == null ? '<span class="small muted">Not reported</span>' : fn(r.survey_yield, 1); } },
-        { h: "Expected", num: true, v: function (r) { return r.expected == null ? "—" : "<b>" + fn(r.expected, 1) + "</b>"; } },
+        { h: "Expected", num: true, v: function (r) { return r.expected == null ? "—" : '<button class="ol-why" data-id="' + r.farm_id + '" aria-haspopup="dialog" aria-label="' + fn(r.expected, 1) + " quintals expected for " + esc(r.external_id) + '. Show how it was worked out">' + fn(r.expected, 1) + "</button>"; } },
         { h: "Expected vs survey", num: true, v: function (r) { var x = versus(r); return x == null ? "—" : qd(x) + '<div class="small muted">' + (r.normal_source === "reported_implausible" ? "Survey too high for area" : pct(r.expected / r.survey_yield - 1)) + "</div>"; } }, { h: "Range", num: true, v: function (r) { return r.expected == null ? "—" : '<span style="white-space:nowrap">' + fn(r.low, 1) + "–" + fn(r.high, 1) + "</span>"; } },
         { h: "What to do", v: function (r) { return pill(READY[r.readiness].act, READY[r.readiness].kind); } }, { h: "Why", v: function (r) { return '<span class="small">' + esc(why(r)) + "</span>"; } },
         { h: "Confidence", v: function (r) { return r.expected == null ? "—" : r.confidence[0].toUpperCase() + r.confidence.slice(1); } }, { h: "Last clear image", v: function (r) { return fd(r.obs_date); } }],
         S.all ? fs : fs.slice(0, 15), M.canScreen("plot") ? function (r) { return 'data-go="#/plot/' + r.farm_id + '"'; } : null) +
         compared(fs) + (fs.length > 15 && !S.all ? '<button class="btn" id="ol-all" style="margin-top:10px">Show all ' + fs.length + " farms</button>" : "");
       C.bindRowLinks(document.getElementById("ol-farms"));
+      document.querySelectorAll(".ol-why").forEach(function (b) {
+        b.onclick = function (e) { e.stopPropagation(); explain(fs.filter(function (r) { return String(r.farm_id) === b.dataset.id; })[0]); };
+      });
       var b = document.getElementById("ol-all"); if (b) b.onclick = function () { S.all = true; farms(rows); };
     }
 
