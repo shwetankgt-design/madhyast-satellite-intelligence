@@ -301,6 +301,7 @@
 
   // ---------------------------------------------------------------- Plot intelligence
 
+  var plotFarms; // picker list, kept until reload (sign in and out both reload the page)
   C.register("plot", async function (v, farmId) {
     if (!farmId) {
       var recs = await api("GET", "/health" + qs({ programme: state.programme }));
@@ -310,7 +311,7 @@
     }
     var stateP = { index: "NDVI", date: null, mode: "zones", zoning: "grid", trend: "NDVI" };
     var farm = await api("GET", "/farms/" + farmId);
-    var all = await api("GET", "/plot-farms");
+    var all = plotFarms || (plotFarms = await api("GET", "/plot-farms"));
     var dot = { full: "🟢", partial: "🟠", none: "🔴" }, label = function (r) { return dot[r.gis] + " " + r.farmer + " · " + r.external_id; };
     var me = all.filter(function (r) { return r.farm_id === farm.id; })[0], shown = me ? label(me) : farm.farmer + " · " + farm.external_id;
     var count = function (g) { return all.filter(function (r) { return r.gis === g; }).length; };
@@ -318,8 +319,8 @@
     v.innerHTML = head("Monitor · orchard block · <span class='mono'>" + esc(farm.external_id) + "</span>", farm.farmer + " · " + (farm.crop || ""),
       esc(C.adminText(farm.admin)) + " · " + (farm.area_ha ? (farm.area_ha / 0.4047).toFixed(2) + " acres declared" : "") + " · " + esc(farm.monitor_tier === "polygon" ? "walked boundary" : farm.monitor_tier === "pin" ? "GPS point only (estimated footprint)" : "not monitored"),
       ["FR-SAT-05", "FR-SAT-06", "FR-SAT-07", "FR-SAT-08", "FR-SAT-10", "FR-SAT-16", "X-03", "X-04", "X-07"],
-      '<input id="pi-farm" list="pi-farms" style="max-width:300px" autocomplete="off" aria-label="Search farmer by name or ID" placeholder="Search farmer name or ID" value="' + esc(shown) + '">' +
-      '<datalist id="pi-farms">' + all.map(function (r) { return '<option value="' + esc(label(r)) + '"></option>'; }).join("") + "</datalist>" +
+      '<div class="combo"><input id="pi-farm" role="combobox" aria-expanded="false" aria-controls="pi-list" aria-autocomplete="list" autocomplete="off" aria-label="Search farmer by name or ID" placeholder="Search farmer name or ID" value="' + esc(shown) + '">' +
+      '<div id="pi-list" role="listbox" aria-label="Farmers by GIS data" hidden></div></div>' +
       '<button class="btn" id="pi-survey">Survey record</button>' + (M.can("farms:write") ? '<a class="btn" href="/field#edit=' + encodeURIComponent(farm.external_id) + '" target="_blank" rel="noopener">Re-walk boundary</a>' : "")) +
       '<div class="legend" style="margin-bottom:8px"><span>🟢 Full GIS boundary (' + count("full") + ')</span><span>🟠 GPS point or incomplete boundary (' + count("partial") + ')</span><span>🔴 No GIS coordinate (' + count("none") + ')</span></div>' +
       help("How to read this screen", [["Farmer labels", "The five plain labels the farmer sees, each with a status. The small line shows the index behind it and how far it is from similar farms."],
@@ -327,14 +328,37 @@
         ["Plot statistics", "Mean, min, max and SD across the plot's cells. z own vs this farm's past seasons (after one season); z peers vs similar farms on the same image."],
         ["Season trend", "One point per image; hollow = partly cloudy. Grey band = similar farms; diamonds = radar estimates. Weekly rainfall below."]]) +
       '<div id="pi-body"><div class="empty">Loading plot…</div></div>';
-    var pick = document.getElementById("pi-farm");
-    pick.onfocus = function () { pick.select(); };
-    pick.onchange = function () { // typed or chosen: match "name · ID", else any unique name / ID fragment
-      var q = pick.value.trim().toLowerCase(), hit = all.filter(function (r) { return label(r).toLowerCase() === q; });
-      if (!hit.length) hit = all.filter(function (r) { return (r.farmer + " " + r.external_id).toLowerCase().indexOf(q) >= 0; });
-      if (hit.length === 1) location.hash = "#/plot/" + hit[0].farm_id;
-      else { M.toast(hit.length ? "Several farmers match. Keep typing, then pick one from the list." : "No farmer found with that name or ID."); pick.value = shown; }
+    var pick = document.getElementById("pi-farm"), list = document.getElementById("pi-list"), active = -1;
+    var groups = [["full", "Full GIS boundary"], ["partial", "GPS point or incomplete boundary"], ["none", "No GIS coordinate"]];
+    var opts = function () { return list.querySelectorAll("[role=option]"); };
+    var close = function () { list.hidden = true; active = -1; pick.setAttribute("aria-expanded", "false"); pick.removeAttribute("aria-activedescendant"); };
+    var open = function (q) {
+      q = q.trim().toLowerCase();
+      var html = groups.map(function (g) {
+        var rows = all.filter(function (r) { return r.gis === g[0] && (r.farmer + " · " + r.external_id).toLowerCase().indexOf(q) >= 0; });
+        return rows.length ? '<div role="group" aria-label="' + g[1] + '"><div class="combo-head">' + dot[g[0]] + " " + g[1] + " (" + rows.length + ")</div>" +
+          rows.slice(0, 50).map(function (r) { return '<div role="option" id="pi-o' + r.farm_id + '" data-id="' + r.farm_id + '"' + (r.farm_id === farm.id ? ' aria-current="true"' : "") + ">" + esc(r.farmer + " · " + r.external_id) + "</div>"; }).join("") +
+          (rows.length > 50 ? '<div class="combo-more">' + (rows.length - 50) + " more. Type a name or ID to find them.</div>" : "") + "</div>" : "";
+      }).join("");
+      list.innerHTML = html || '<div class="combo-head">No farmer found with that name or ID.</div>';
+      list.hidden = false; list.scrollTop = 0; active = -1; pick.setAttribute("aria-expanded", "true"); pick.removeAttribute("aria-activedescendant");
     };
+    var choose = function (el) { close(); pick.blur(); location.hash = "#/plot/" + el.getAttribute("data-id"); };
+    pick.onfocus = pick.onclick = function () { pick.select(); if (list.hidden) open(""); };
+    pick.oninput = function () { open(pick.value); };
+    pick.onblur = function () { close(); pick.value = shown; };
+    pick.onkeydown = function (e) {
+      if (e.key === "Escape") { close(); pick.value = shown; return; }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
+      e.preventDefault();
+      if (list.hidden) { open(""); return; }
+      var o = opts(); if (!o.length) return;
+      if (e.key === "Enter") { if (active >= 0) choose(o[active]); else if (o.length === 1) choose(o[0]); return; }
+      if (active >= 0) o[active].removeAttribute("aria-selected");
+      active = (active + (e.key === "ArrowDown" ? 1 : active < 0 ? 0 : -1) + o.length) % o.length;
+      o[active].setAttribute("aria-selected", "true"); pick.setAttribute("aria-activedescendant", o[active].id); o[active].scrollIntoView({ block: "nearest" });
+    };
+    list.onmousedown = function (e) { e.preventDefault(); var o = e.target.closest("[role=option]"); if (o) choose(o); };
     document.getElementById("pi-survey").onclick = function () {
       var a = farm.attrs || {}, yn = function (x) { return x ? "Yes" : "No"; };
       var rows = [["Farmer", farm.farmer], ["Farmer ID", farm.external_id], ["Gender / age", [farm.farmer_gender, farm.farmer_age].filter(Boolean).join(" / ") || "—"], ["Society", farm.society || "—"],

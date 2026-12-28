@@ -243,3 +243,13 @@ td .mono, td.mono { white-space: nowrap; }
 @media (max-width: 1100px) { .ol-hero { grid-template-columns: 1fr; } .ol-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .ol-hero { padding: 16px; } .ol-hero .big { font-size: 36px; } .ol-tile { padding: 10px 12px; } .ol-tile .v { font-size: 21px; } }
 .ol-why { font: inherit; font-weight: 700; color: var(--brand); background: none; border: 0; padding: 4px 0 4px 10px; margin: -4px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; font-variant-numeric: tabular-nums; }
+
+/* Plot intelligence farmer picker, grouped by GIS data */
+.combo { position: relative; width: 340px; max-width: 100%; }
+.combo input { width: 100%; }
+#pi-list { position: absolute; z-index: 1200; top: calc(100% + 4px); right: 0; left: 0; max-height: 360px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.14); text-align: left; }
+.combo-more { padding: 6px 12px 8px 30px; font-size: 12px; color: var(--ink-2); }
+.combo-head { position: sticky; top: 0; padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--surface); border-bottom: 1px solid var(--line); }
+#pi-list [role=option] { padding: 7px 12px 7px 30px; font-size: 13px; cursor: pointer; }
+#pi-list [role=option]:hover, #pi-list [role=option][aria-selected=true] { background: color-mix(in srgb, var(--ink-2) 12%, transparent); }
+#pi-list [role=option][aria-current=true] { font-weight: 600; }

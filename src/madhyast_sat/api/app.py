@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, text
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
                     "and alert workflow.",
         docs_url="/docs" if s.env != "production" else None,
     )
+    app.add_middleware(GZipMiddleware, minimum_size=2000)
     # Bearer tokens, no cookies: credentialed CORS is not needed.
     app.add_middleware(CORSMiddleware, allow_origins=s.cors_origins, allow_credentials=False,
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["*"])
