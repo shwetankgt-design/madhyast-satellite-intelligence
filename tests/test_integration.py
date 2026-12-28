@@ -953,6 +953,24 @@ def test_share_site_takes_partner_users_only(db, world, monkeypatch):
         get_settings.cache_clear()
 
 
+def test_plot_picker_lists_every_farm_with_gis_level(db, world):
+    from fastapi.testclient import TestClient
+
+    from madhyast_sat.api.app import create_app
+    from madhyast_sat.security import issue_local_token
+
+    user(db, "partner-g", ["partner"])
+    db.commit()
+    c = TestClient(create_app())
+    rows = c.get("/v1/plot-farms", headers={"Authorization": f"Bearer {issue_local_token('partner-g', 'P')}"}).json()
+    farms = {f.id: f for f in db.scalars(select(Farm))}
+    assert {r["farm_id"] for r in rows} == set(farms)
+    for r in rows:
+        f = farms[r["farm_id"]]
+        assert r["gis"] == ("full" if f.boundary is not None else
+                            "partial" if f.gps is not None or f.boundary_vertices else "none")
+
+
 def test_partner_share_link_sees_only_plot_and_outlook(db, world):
     from fastapi.testclient import TestClient
 

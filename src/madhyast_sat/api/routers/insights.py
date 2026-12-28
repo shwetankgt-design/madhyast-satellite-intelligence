@@ -84,6 +84,17 @@ def calibration_summary(programme: str, session: Session = Depends(get_session),
     return insights.calibration_summary(session, programme)
 
 
+@router.get("/plot-farms", dependencies=[Depends(require_screen("plot", "farmers"))])
+def plot_farms(session: Session = Depends(get_session), p: Principal = Depends(require_any("farms:read", "plot"))):
+    """Every registered farm for the Plot intelligence picker, with how much GIS data it has."""
+    stmt = select(Farm.id, Farm.external_id, Farmer.name, Farm.boundary.is_not(None),
+                  or_(Farm.gps.is_not(None), Farm.boundary_vertices > 0)).join(Farmer).order_by(Farmer.name, Farm.id)
+    if (clause := scope.farm_clause(p)) is not None:
+        stmt = stmt.where(clause)
+    return [{"farm_id": i, "external_id": x, "farmer": n, "gis": "full" if full else "partial" if some else "none"}
+            for i, x, n, full, some in session.execute(stmt)]
+
+
 @router.get("/farms/{farm_id}/plot", dependencies=[Depends(require_screen("plot", "farmers"))])
 def farm_plot(farm_id: int, obs_date: date | None = Query(None, alias="date"), index: str = "NDVI",
               session: Session = Depends(get_session), p: Principal = Depends(require_any("farms:read", "plot"))):
