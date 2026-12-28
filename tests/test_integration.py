@@ -926,3 +926,51 @@ def test_outlook_rules():
     assert w["start"] == date(2026, 11, 1) and w["end"] == date(2027, 2, 28) and w["started"]
     assert harvest_window(cal, date(2026, 3, 1))["days_to_start"] == 245
     assert harvest_window([], date(2026, 3, 1)) is None
+
+
+def test_share_site_takes_partner_users_only(db, world, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from madhyast_sat.api.app import create_app
+    from madhyast_sat.config import get_settings
+    from madhyast_sat.security import issue_local_token
+
+    user(db, "partner-s", ["partner"])
+    user(db, "admin-s", ["admin"])
+    db.commit()
+    monkeypatch.setenv("MSAT_SHARE_ONLY", "true")
+    get_settings.cache_clear()
+    try:
+        c = TestClient(create_app())
+        subjects = [u["subject"] for u in c.get("/v1/auth/dev-users").json()]
+        assert "partner-s" in subjects and "admin-s" not in subjects
+        assert c.post("/v1/auth/dev-login", json={"subject": "admin-s"}).status_code == 404
+        old = {"Authorization": f"Bearer {issue_local_token('admin-s', 'Admin')}"}  # token issued by the main site
+        assert c.get("/v1/outlook", headers=old).status_code == 403
+        token = c.post("/v1/auth/dev-login", json={"subject": "partner-s"}).json()["token"]
+        assert c.get("/v1/outlook", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    finally:
+        get_settings.cache_clear()
+
+
+def test_partner_share_link_sees_only_plot_and_outlook(db, world):
+    from fastapi.testclient import TestClient
+
+    from madhyast_sat.api.app import create_app
+
+    far = world["farms"][0]
+    user(db, "partner-t", ["partner"])
+    db.commit()
+    c = TestClient(create_app())
+    r = c.post("/v1/auth/dev-login", json={"subject": "partner-t"}).json()
+    h = {"Authorization": f"Bearer {r['token']}"}
+    assert r["user"]["screens"] == ["plot", "outlook"]
+    assert c.get("/v1/outlook", headers=h).status_code == 200
+    assert c.get("/v1/regions", headers=h).status_code == 200
+    assert c.get(f"/v1/farms/{far.id}/plot", headers=h).status_code == 200
+    assert c.get(f"/v1/farms/{far.id}", headers=h).status_code == 200
+    assert c.get("/v1/health", headers=h).status_code == 200
+    # everything else stays closed, including farmer lists, search and the farmer view
+    for path in ("/v1/farms", f"/v1/farms/{far.id}/farmer-view", "/v1/search?q=ab", "/v1/board",
+                 "/v1/overview", "/v1/exceptions", "/v1/coverage"):
+        assert c.get(path, headers=h).status_code == 403, path

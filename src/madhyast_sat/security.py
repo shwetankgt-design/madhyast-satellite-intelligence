@@ -15,10 +15,12 @@ from .config import get_settings
 from .models import AppUser
 
 ROLES = ("admin", "agronomist", "fpo_manager", "rule_author", "rule_approver", "analyst", "field_officer",
-         "data_manager", "viewer", "service")
+         "data_manager", "viewer", "service", "partner")
 
 ROLE_PERMISSIONS: dict[str, set[str]] = {
     "viewer": {"farms:read", "alerts:read", "config:read"},
+    # Team share-link role: no permissions, only the Plot and Outlook tabs (screens below).
+    "partner": {"config:read"},  # region and crop reference lists the console shell loads
     "analyst": {"farms:read", "alerts:read", "alerts:write", "rules:read", "scenes:read", "calibration:read",
                 "rules:simulate", "pipeline:run", "config:read"},
     "field_officer": {"farms:read", "farms:write", "alerts:read", "alerts:write", "validations:write",
@@ -53,6 +55,7 @@ ROLE_SCREENS: dict[str, list[str]] = {
     "data_manager": ["coverage", "farmers", "registry"],
     "field_officer": ["workflow"],
     "viewer": ["today", "farmers", "exceptions", "command", "plot", "outlook"],
+    "partner": ["plot", "outlook"],
 }
 
 
@@ -176,6 +179,9 @@ def current_principal(
     t = user.territory or {}
     p = Principal(user.id, user.subject, user.name, tuple(user.roles), tuple(t.get("areas") or ()),
                   tuple(t.get("regions") or ()))
+    # A token from the main site is valid on the share site too (same signing key), so refuse it here.
+    if get_settings().share_only and set(p.roles) != {"partner"}:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "this site is only for the team share link")
     request.state.principal = p
     return p
 
@@ -185,6 +191,17 @@ def require(permission: str):
         if not p.can(permission):
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"missing permission {permission}")
         return p
+
+    return dep
+
+
+def require_any(permission: str, *screen_ids: str):
+    """Allows a user with the permission, or with one of the console tabs that shows the same data."""
+    def dep(p: Principal = Depends(current_principal)) -> Principal:
+        have = screens_for(p.roles)
+        if p.can(permission) or set(screen_ids) & set(have):
+            return p
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"missing permission {permission}")
 
     return dep
 

@@ -51,8 +51,10 @@ def _local_only(x_uat_code: str | None = Header(None)):
 @router.get("/auth/dev-users", dependencies=[Depends(_local_only)])
 def dev_users(session: Session = Depends(get_session)):
     """Local/test only: users to sign in as. Production signs in through the identity provider."""
+    share = get_settings().share_only
     return [{"subject": u.subject, "name": u.name, "roles": u.roles, "territory": u.territory}
-            for u in session.scalars(select(AppUser).where(AppUser.active).order_by(AppUser.id))]
+            for u in session.scalars(select(AppUser).where(AppUser.active).order_by(AppUser.id))
+            if not share or u.roles == ["partner"]]
 
 
 class DevLogin(BaseModel):
@@ -62,7 +64,7 @@ class DevLogin(BaseModel):
 @router.post("/auth/dev-login", dependencies=[Depends(_local_only)])
 def dev_login(body: DevLogin, session: Session = Depends(get_session)):
     u = session.scalar(select(AppUser).where(AppUser.subject == body.subject, AppUser.active))
-    if not u:
+    if not u or (get_settings().share_only and u.roles != ["partner"]):
         raise HTTPException(404, "unknown user")
     return {"token": issue_local_token(u.subject, u.name, u.email, hours=12),
             "user": {"id": u.id, "subject": u.subject, "name": u.name, "roles": u.roles,

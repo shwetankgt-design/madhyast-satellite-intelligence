@@ -96,6 +96,7 @@
 
   function shell() {
     var u = M.session.user;
+    var partnerOnly = u.roles.length === 1 && u.roles[0] === "partner";  // team share link: no other apps
     var lastSec = null;
     root.innerHTML = '<div class="shell"><aside class="side" id="side"><div class="brand"><div class="brand-mark">M</div><div><b>Madhyast</b><span>Satellite Intelligence</span></div></div>' +
       ROUTES.filter(function (r) { return M.canScreen(r.id) && (!r.perm || M.can(r.perm)); }).map(function (r) {
@@ -103,8 +104,8 @@
         lastSec = r.sec;
         return sec + '<a class="nav" href="#/' + r.id + '" data-r="' + r.id + '">' + icon(r.icon) + esc(r.label) + "</a>";
       }).join("") +
-      '<div class="nav-sec">Field</div><a class="nav" href="/field" target="_blank" rel="noopener">' + icon("field") + "Field app (LRP)</a>" +
-      '<a class="nav" href="' + HOME_URL + '" target="_blank" rel="noopener" title="Madhyast home">' + icon("farm") + "Madhyast home</a>" +
+      (partnerOnly ? "" : '<div class="nav-sec">Field</div><a class="nav" href="/field" target="_blank" rel="noopener">' + icon("field") + "Field app (LRP)</a>" +
+      '<a class="nav" href="' + HOME_URL + '" target="_blank" rel="noopener" title="Madhyast home">' + icon("farm") + "Madhyast home</a>") +
       '<div class="side-foot"><div><b>' + esc(u.name || u.subject) + '</b></div><div style="opacity:.7">' + esc(u.roles.join(", ")) + '</div>' +
       '<button class="nav" id="logout" style="padding:6px 0;margin-top:6px">Sign out</button></div></aside>' +
       '<div class="main"><header class="top"><button class="btn ghost burger" id="burger" aria-label="Menu">☰</button><span class="crumb" id="crumb"></span><span class="grow"></span>' +

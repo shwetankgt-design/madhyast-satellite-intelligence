@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ... import registry, scope, workflow
 from ...models import Farm, Farmer, FarmIndexStat, FarmObservation, WeatherDaily
-from ...security import Principal, get_session, require
+from ...security import Principal, get_session, require, require_any
 from .. import schemas, serializers
 
 router = APIRouter(prefix="/farms", tags=["farms"])
@@ -71,7 +71,8 @@ def _farm(session: Session, farm_id: int, p: Principal) -> Farm:
 
 
 @router.get("/{farm_id}")
-def get_farm(farm_id: int, session: Session = Depends(get_session), p: Principal = Depends(require("farms:read"))):
+def get_farm(farm_id: int, session: Session = Depends(get_session),
+             p: Principal = Depends(require_any("farms:read", "plot"))):
     return serializers.farm_detail(session, _farm(session, farm_id, p))
 
 

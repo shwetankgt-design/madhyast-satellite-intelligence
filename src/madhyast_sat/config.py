@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
     local_jwt_secret: SecretStr = SecretStr("change-me-local-only")
+    # Team share site (madhyast-share): only partner users may sign in or call the API. Set MSAT_SHARE_ONLY=true there.
+    share_only: bool = False
     # Hosted UAT: test-user sign-in also needs this shared code (header X-UAT-Code). Unset = not required.
     uat_access_code: SecretStr | None = None
     service_token_audience: str | None = None  # Cloud Scheduler OIDC audience for /internal endpoints

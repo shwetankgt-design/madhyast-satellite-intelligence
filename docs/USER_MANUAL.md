@@ -79,6 +79,7 @@ roles. To switch user, click **Sign out** (bottom-left in the console, top-right
 | Data Manager | `data_manager` | Import and edit farm records |
 | LRP Sagar 01 / Thirthahalli 01 / Shivamogga 01 | `field_officer` | Field app: register farmers, walk boundaries, do assigned field checks |
 | — | `viewer` | Read-only |
+| sat_user (team share link) | `partner` | Only **Plot intelligence** and **Production outlook**. No farm lists, search, board or other tabs; no Field app or home links |
 
 Each user sees only their own tabs. A tab that is not theirs is hidden, typing its address takes them to their
 first tab, and the server refuses its data (403).

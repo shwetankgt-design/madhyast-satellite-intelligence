@@ -18,7 +18,7 @@ from ...config import get_settings
 from ...errors import Invalid
 from ...media import signed_url
 from ...models import OPEN_ALERT_STATUSES, Alert, AppUser, Farm, Farmer, Media
-from ...security import Principal, get_session, require, require_screen
+from ...security import Principal, get_session, require, require_any, require_screen
 from .. import serializers
 
 router = APIRouter(tags=["programme views"])
@@ -31,10 +31,10 @@ def overview(programme: str | None = None, session: Session = Depends(get_sessio
     return insights.overview(session, programme)
 
 
-@router.get("/health", dependencies=[Depends(require_screen("farmers", "today", "command"))])
+@router.get("/health", dependencies=[Depends(require_screen("farmers", "today", "command", "plot"))])
 def health(programme: str | None = None, status: str | None = None, taluk: str | None = None,
            tier: str | None = None, q: str | None = None, session: Session = Depends(get_session),
-           p: Principal = Depends(require("farms:read"))):
+           p: Principal = Depends(require_any("farms:read", "plot"))):
     """Farm explorer: every monitored farm with labels, status, issue and risk."""
     recs = insights.farm_health(session, programme, scope.farm_ids(session, p))
     if status:
@@ -62,7 +62,7 @@ def exceptions(programme: str | None = None, taluk: str | None = None, society: 
 
 @router.get("/outlook", dependencies=[Depends(require_screen("outlook"))])
 def production_outlook(programme: str | None = None, session: Session = Depends(get_session),
-                       p: Principal = Depends(require("farms:read"))):
+                       p: Principal = Depends(require_screen("outlook"))):
     """Buyer view: expected volume, range and buying readiness per farm. Carries no farmer names or exact locations."""
     return outlook.outlook(session, programme, scope.farm_ids(session, p))
 
@@ -86,14 +86,14 @@ def calibration_summary(programme: str, session: Session = Depends(get_session),
 
 @router.get("/farms/{farm_id}/plot", dependencies=[Depends(require_screen("plot", "farmers"))])
 def farm_plot(farm_id: int, obs_date: date | None = Query(None, alias="date"), index: str = "NDVI",
-              session: Session = Depends(get_session), p: Principal = Depends(require("farms:read"))):
+              session: Session = Depends(get_session), p: Principal = Depends(require_any("farms:read", "plot"))):
     scope.check_farm(p, session.get(Farm, farm_id), farm_id)
     return plot.plot_intelligence(session, farm_id, obs_date, index)
 
 
 @router.get("/farms/{farm_id}/trend", dependencies=[Depends(require_screen("plot", "farmers"))])
 def farm_trend(farm_id: int, index: str = "NDVI", start: date | None = None, end: date | None = None,
-               session: Session = Depends(get_session), p: Principal = Depends(require("farms:read"))):
+               session: Session = Depends(get_session), p: Principal = Depends(require_any("farms:read", "plot"))):
     scope.check_farm(p, session.get(Farm, farm_id), farm_id)
     end = end or date.today()
     return plot.season_trend(session, farm_id, index, start or end - timedelta(days=150), end)
